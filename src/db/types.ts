@@ -161,6 +161,17 @@ export interface MonthlyPayout {
   notified_at: string | Date | null;
 }
 
+export type PayoutRecipient = 'COACH' | 'GYM';
+
+/** Отметка фактического перевода, независимая от предварительных расчётов. */
+export interface PayoutTransfer {
+  month: number;
+  year: number;
+  recipient: PayoutRecipient;
+  amount: number;
+  transferred_at: string | Date;
+}
+
 export interface Charge {
   id: number;
   budget_id: number;

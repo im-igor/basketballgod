@@ -58,7 +58,7 @@ test('Расчеты: суммы видны, детали свернуты, ка
     assert.equal(page.statusCode,200);
     assert.match(page.body,/<h1>Расчеты<\/h1>/);
     assert.equal(calendarCalls,0);
-    assert.equal(queryCalls,3);
+    assert.equal(queryCalls,4);
     assert.doesNotMatch(page.body,/<details[^>]* open/);
     assert.match(page.body,/Начислено тренеру: 12345 ₽/);
     assert.match(page.body,/Начислено за зал: 67890 ₽/);

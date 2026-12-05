@@ -85,7 +85,7 @@ export async function listAllGamesForMonth(month: number, year: number): Promise
   return rows;
 }
 
-/** Игры по фактическому месяцу проведения — для экрана «Игры». */
+/** Игры по фактическому месяцу проведения — для экрана «Игры» и выплат. */
 export async function listGamesByPlayedMonth(month: number, year: number): Promise<Game[]> {
   const { rows } = await query<Game>(
     `select * from games

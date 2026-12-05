@@ -43,6 +43,13 @@ html[data-theme="dark"] .settlement-card { --settlement-border:#4b5361; --settle
 .settlement-metric { display:flex; flex-direction:column; gap:6px; padding:12px; background:var(--card); border:1px solid var(--settlement-border); border-radius:10px; min-width:0; }
 .settlement-metric>span { color:var(--muted); font-size:12px; }
 .settlement-metric strong { font-size:24px; font-variant-numeric:tabular-nums; letter-spacing:-.035em; overflow-wrap:anywhere; }
+.settlement-metric--paid { border-color:var(--ok); background:var(--ok-soft); }
+.settlement-metric--paid .payout-transfer-status { color:var(--ok); font-weight:650; }
+.settlement-metric--changed { border-color:var(--accent); }
+.settlement-metric--changed .payout-transfer-status { color:var(--accent); font-weight:650; }
+.payout-transfer-form { margin:4px 0 0; }
+.payout-transfer-label { display:flex; align-items:center; gap:8px; cursor:pointer; color:var(--fg); }
+.payout-transfer-label input { width:18px; height:18px; min-height:0; margin:0; padding:0; accent-color:var(--ok); }
 .settlement-updated { margin-top:12px; font-size:11px; color:var(--muted); }
 .settlement-payout-load { display:contents; }
 .settlement-details { margin-top:16px; padding-top:12px; border-top:1px solid var(--settlement-border); }

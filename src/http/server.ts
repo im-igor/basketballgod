@@ -43,6 +43,7 @@ import {
 import { listAllGamesForMonth, listGamesByPlayedMonth, deleteGameById } from '../db/repos/games.repo.js';
 import { listExtraFees } from '../db/repos/extraFees.repo.js';
 import { getMonthlyPayout, listMonthlyPayouts } from '../db/repos/monthlyPayouts.repo.js';
+import { listPayoutTransfers, setPayoutTransfer } from '../db/repos/payoutTransfers.repo.js';
 import { calculateMonthlyPayoutPreview } from '../services/monthlyPayout.service.js';
 import { listScheduledGames, listScheduleDuplicateGroups, listScheduledGamesInRange } from '../db/repos/scheduledGames.repo.js';
 import { listScheduleSources, upsertScheduleSource } from '../db/repos/scheduleSources.repo.js';
@@ -79,7 +80,7 @@ import type { ChatStatus } from '../services/chatCheck.service.js';
 import { monthLabel, isoToRu } from '../domain/dates.js';
 import { formatFullName } from '../domain/messages.js';
 import { sharedCoachBudgetsReady, usesCommonBudget, usesSharedCoach, usesUnifiedDebtorReminder } from '../domain/budget.js';
-import type { Team, Player, PlayerTeam, BudgetTeam, Charge, Budget, BudgetCorrection, MonthlyPayout, MonthlyPayoutItem, ScheduleSource } from '../db/types.js';
+import type { Team, Player, PlayerTeam, BudgetTeam, Charge, Budget, BudgetCorrection, MonthlyPayout, MonthlyPayoutItem, PayoutTransfer, PayoutRecipient, ScheduleSource } from '../db/types.js';
 
 const COOKIE = 'bbg_auth';
 const PUBLIC = new Set(['/login', '/healthz']);
@@ -743,14 +744,12 @@ export async function buildServer(bot: Bot) {
       <td>${item.team ? `${teamBadge(item.team)} ` : ''}${esc(item.label)}</td>
       <td class="right"><b>${esc(item.amount)}₽</b></td>
     </tr>`).join('');
-    const gameMonth = payout ? (payout.month === 1 ? 12 : payout.month - 1) : 0;
-    const gameYear = payout ? (payout.month === 1 ? payout.year - 1 : payout.year) : 0;
     return payout ? `<div class="card" id="${esc(anchor)}">
       <div class="row" style="align-items:baseline;justify-content:space-between">
         <h2 style="margin:0">Расчёты с тренером и залом</h2>
         <span class="muted">${saved ? 'Итоговый расчёт' : 'Предварительно по текущему календарю'} · ${esc(fmtDateTime(payout.calculated_at))}</span>
       </div>
-      <p class="muted">Игровая часть — за ${esc(monthLabel(gameMonth, gameYear))}; учитываются уже завершённые и проверенные игры.</p>
+      <p class="muted">Тренировки, игры и зал — за ${esc(monthLabel(payout.month, payout.year))}. Игры учитываются по дате проведения после внесения состава.</p>
       <div class="row" style="align-items:flex-start;margin-top:12px">
         <div style="min-width:300px"><h2>Начислено тренеру — ${esc(payout.coach_amount)}₽</h2>
           <table><thead><tr><th>Дата</th><th>За что</th><th class="right">Сумма</th></tr></thead>
@@ -1048,17 +1047,34 @@ export async function buildServer(bot: Bot) {
     return found.filter((b): b is NonNullable<typeof b> => !!b);
   };
 
-  const renderPayoutSummary = (payout: MonthlyPayout, saved: boolean): string => {
+  const renderPayoutSummary = (payout: MonthlyPayout, saved: boolean, transfers: PayoutTransfer[], returnTo = 'collections'): string => {
     const money = (value: number) => esc(new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 }).format(value)) + ' ₽';
+    const seg = periodOf(payout.month, payout.year);
+    const metric = (recipient: PayoutRecipient, title: string, amount: number) => {
+      const transfer = transfers.find((item) => item.recipient === recipient);
+      const paid = !!transfer && Number(transfer.amount) === Number(amount);
+      const changed = !!transfer && !paid;
+      const fields = `<input type="hidden" name="recipient" value="${recipient}"><input type="hidden" name="amount" value="${esc(amount)}"><input type="hidden" name="return_to" value="${esc(returnTo)}">`;
+      return `<div class="settlement-metric${paid ? ' settlement-metric--paid' : changed ? ' settlement-metric--changed' : ''}" data-recipient="${recipient}">
+        <span>${title}</span><strong aria-label="${recipient === 'COACH' ? 'Начислено тренеру' : 'Начислено за зал'}: ${esc(amount)} ₽">${money(amount)}</strong>
+        <span class="payout-transfer-status" role="status">${paid ? 'Переведено' : changed ? 'Сумма изменилась' : 'К переводу'}</span>
+        ${transfer ? `<small class="muted">Отмечено ${money(Number(transfer.amount))} · ${esc(fmtDateTime(transfer.transferred_at))}</small>` : ''}
+        <form method="post" action="/collections/${seg}/payout/transfer" class="payout-transfer-form">
+          ${fields}<label class="payout-transfer-label"><input type="checkbox" name="paid" value="yes" aria-label="Перевёл: ${title}" ${paid ? 'checked' : ''} onchange="this.form.requestSubmit()"> Перевёл</label>
+          <noscript><button class="ghost">Сохранить</button></noscript>
+        </form>
+        ${changed ? `<form method="post" action="/collections/${seg}/payout/transfer" class="payout-transfer-form">${fields}<input type="hidden" name="paid" value="no"><button class="ghost">Снять отметку</button></form>` : ''}
+      </div>`;
+    };
     return `<div><div class="settlement-payout-heading"><span>К оплате за ${esc(monthLabel(payout.month, payout.year))}</span><span class="settlement-estimate">${saved ? 'Итог' : 'Предварительно'}</span></div>
       <div class="settlement-payout-values">
-        <div class="settlement-metric"><span>Тренер</span><strong aria-label="Начислено тренеру: ${esc(payout.coach_amount)} ₽">${money(payout.coach_amount)}</strong></div>
-        <div class="settlement-metric"><span>Зал и шкафчик</span><strong aria-label="Начислено за зал: ${esc(payout.gym_amount)} ₽">${money(payout.gym_amount)}</strong></div>
+        ${metric('COACH', 'Тренер', payout.coach_amount)}
+        ${metric('GYM', 'Зал и шкафчик', payout.gym_amount)}
       </div>
       <div class="settlement-updated">${saved ? 'Зафиксировано' : 'Обновлено'} ${esc(fmtDateTime(payout.calculated_at))}</div></div>`;
   };
-  const renderPayoutPanel = (payout: MonthlyPayout, saved: boolean, seg: string): string =>
-    `${renderPayoutSummary(payout, saved)}<details class="settlement-details"><summary>Расшифровка начислений <span aria-hidden="true">⌄</span></summary><div data-payout-content>${renderPayoutCard(payout, saved, '', '', `payouts-${seg}`)}</div></details>`;
+  const renderPayoutPanel = (payout: MonthlyPayout, saved: boolean, seg: string, transfers: PayoutTransfer[]): string =>
+    `${renderPayoutSummary(payout, saved, transfers)}<details class="settlement-details"><summary>Расшифровка начислений <span aria-hidden="true">⌄</span></summary><div data-payout-content>${renderPayoutCard(payout, saved, '', '', `payouts-${seg}`)}</div></details>`;
 
   const payoutLoaderScript = `<script>${PAYOUT_LOADER_SCRIPT}</script>`;
   const lazyPayout = (seg: string) => `<details class="card" id="payouts" data-payout-url="/collections/${seg}/payout"><summary>Расчёты с тренером и залом</summary><div data-payout-content></div></details>${payoutLoaderScript}`;
@@ -1083,17 +1099,42 @@ export async function buildServer(bot: Bot) {
     try {
       const saved = await getMonthlyPayout(period.month, period.year);
       const payout = saved ?? await calculateMonthlyPayoutPreview(period.month, period.year);
+      const transfers = await listPayoutTransfers(period.month, period.year);
       return html(reply, (req.query as { card?: string }).card === '1'
-        ? renderPayoutPanel(payout, !!saved, periodOf(period.month, period.year))
-        : renderPayoutCard(payout, !!saved, '', '', 'payout-breakdown'));
+        ? renderPayoutPanel(payout, !!saved, periodOf(period.month, period.year), transfers)
+        : renderPayoutSummary(payout, !!saved, transfers, 'detail') + renderPayoutCard(payout, !!saved, '', '', 'payout-breakdown'));
     } catch (err) {
       return reply.code(503).type('text/plain').send('Не удалось рассчитать начисления: ' + (err as Error).message);
     }
   });
 
+  app.post('/collections/:period/payout/transfer', async (req, reply) => {
+    const period = parsePeriod((req.params as { period: string }).period);
+    if (!period || !(await monthBudgetsOf(period.month, period.year)).length) return reply.code(404).send('Бюджет не найден');
+    const fields = (req.body ?? {}) as Record<string, string>;
+    const seg = periodOf(period.month, period.year);
+    const back = fields.return_to === 'detail' ? `/collections/${seg}#payouts` : `/collections#budget-${seg}`;
+    if (fields.recipient !== 'COACH' && fields.recipient !== 'GYM') return redirect(reply, back, 'Неверный получатель перевода');
+    if (fields.paid !== undefined && fields.paid !== 'yes' && fields.paid !== 'no') return redirect(reply, back, 'Неверный статус перевода');
+    try {
+      let amount: number | null = null;
+      if (fields.paid === 'yes') {
+        const payout = await getMonthlyPayout(period.month, period.year) ?? await calculateMonthlyPayoutPreview(period.month, period.year);
+        amount = Number(fields.recipient === 'COACH' ? payout.coach_amount : payout.gym_amount);
+        if (!Number.isFinite(amount) || amount < 0 || !fields.amount || Number(fields.amount) !== amount) {
+          return redirect(reply, back, 'Сумма начислений изменилась. Проверь актуальный расчёт и повтори отметку.');
+        }
+      }
+      await setPayoutTransfer(period.month, period.year, fields.recipient, amount);
+      return redirect(reply, back, amount === null ? 'Отметка перевода снята' : 'Перевод отмечен');
+    } catch (err) {
+      return redirect(reply, back, `Не удалось сохранить отметку: ${(err as Error).message}`);
+    }
+  });
+
   app.get('/collections', async (req, reply) => {
     const msg = (req.query as Record<string, string>).msg;
-    const [budgets, savedPayouts] = await Promise.all([listBudgets(), listMonthlyPayouts()]);
+    const [budgets, savedPayouts, transfers] = await Promise.all([listBudgets(), listMonthlyPayouts(), listPayoutTransfers()]);
     const chargesByBudget = new Map<number, Charge[]>();
     for (const charge of await getChargesForBudgets(budgets.map(b => b.id))) {
       const charges = chargesByBudget.get(charge.budget_id) ?? [];
@@ -1121,7 +1162,7 @@ export async function buildServer(bot: Bot) {
       const savedPayout = savedPayouts.find(p => p.month === first.month && p.year === first.year) ?? null;
       const payout = savedPayout;
       const money = (value: number) => esc(new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2}).format(value)) + ' ₽';
-      const payoutPanel = payout ? renderPayoutPanel(payout, true, seg)
+      const payoutPanel = payout ? renderPayoutPanel(payout, true, seg, transfers.filter(t => t.month === first.month && t.year === first.year))
         : `<div class="settlement-payout-load" data-payout-auto data-payout-url="/collections/${seg}/payout?card=1"><p class="muted" role="status">Загружаю начисления…</p></div>`;
       const status = published === expectedBudgets
         ? '<span class="badge yes">опубликован</span>'

@@ -1,13 +1,16 @@
 import '../test/env.js';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { mock, test } from 'node:test';
+import { after, mock, test } from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
 import { pool } from './pool.js';
 import { migrate } from './migrator.js';
 import { getMonthlyPayout, saveMonthlyPayout } from './repos/monthlyPayouts.repo.js';
 
-test('миграция исправляет месяцы игр в сохранённых выплатах, сохраняя тарифы и остальные начисления', async () => {
+after(async () => { await pool.end(); });
+
+for (const migrationName of ['0020_payout_game_calendar_month.sql', '0029_payout_calendar_month_and_transfers.sql']) {
+test(`${migrationName}: исправляет месяцы игр в сохранённых выплатах, сохраняя тарифы и остальные начисления`, async () => {
   const db = new PGlite();
   const sql = async (text: string, params?: unknown[]) => params ? db.query(text, params) : (await db.exec(text)).at(-1)!;
   mock.method(pool, 'query', sql);
@@ -40,7 +43,7 @@ test('миграция исправляет месяцы игр в сохран�
       update tariffs set coach_per_game=99999`);
     const before = (await db.query('select * from monthly_payouts where month=10')).rows[0]!;
     const gamesBefore = (await db.query('select * from games order by id')).rows;
-    const migration = await readFile(new URL('./migrations/0020_payout_game_calendar_month.sql', import.meta.url), 'utf8');
+    const migration = await readFile(new URL(`./migrations/${migrationName}`, import.meta.url), 'utf8');
     await db.exec(migration);
     const repaired = (await getMonthlyPayout(10, 2026))!;
     assert.equal(Number(repaired.coach_amount), 15000);
@@ -66,6 +69,6 @@ test('миграция исправляет месяцы игр в сохран�
   } finally {
     mock.restoreAll();
     await db.close();
-    await pool.end();
   }
 });
+}

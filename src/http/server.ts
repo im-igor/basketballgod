@@ -1066,7 +1066,7 @@ export async function buildServer(bot: Bot) {
         ${changed ? `<form method="post" action="/collections/${seg}/payout/transfer" class="payout-transfer-form">${fields}<input type="hidden" name="paid" value="no"><button class="ghost">Снять отметку</button></form>` : ''}
       </div>`;
     };
-    return `<div><div class="settlement-payout-heading"><span>К оплате за ${esc(monthLabel(payout.month, payout.year))}</span><span class="settlement-estimate">${saved ? 'Итог' : 'Предварительно'}</span></div>
+    return `<div><div class="settlement-payout-heading"><span>К оплате за ${esc(monthLabel(payout.month, payout.year))}</span><span class="settlement-estimate ${saved ? 'settlement-estimate--final' : 'settlement-estimate--preview'}">${saved ? 'Итог' : 'Предварительно'}</span></div>
       <div class="settlement-payout-values">
         ${metric('COACH', 'Тренер', payout.coach_amount)}
         ${metric('GYM', 'Зал и шкафчик', payout.gym_amount)}

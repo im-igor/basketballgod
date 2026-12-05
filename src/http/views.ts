@@ -38,7 +38,9 @@ html[data-theme="dark"] .settlement-card { --settlement-border:#4b5361; --settle
 .settlement-debt b { color:var(--fg); white-space:nowrap; }
 .settlement-debt button { font-size:12px; min-height:34px; padding:6px 10px; }
 .settlement-payouts { display:grid; grid-column:2; grid-row:1 / span 2; grid-template-rows:subgrid; padding:22px 24px; background:var(--settlement-panel); border-left:1px solid var(--settlement-border); }
-.settlement-estimate { border:1px solid var(--settlement-border); border-radius:6px; padding:2px 7px; font-size:11px; font-weight:500; }
+.settlement-estimate { border:1px solid var(--settlement-border); border-radius:6px; padding:3px 8px; font-size:11px; font-weight:600; }
+.settlement-estimate--preview { color:#8a4b00; background:#fff0cf; border-color:#e8ae43; }
+.settlement-estimate--final { color:#4f7658; background:#edf5ee; border-color:#cddfce; }
 .settlement-payout-values { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-top:16px; }
 .settlement-metric { display:flex; flex-direction:column; gap:6px; padding:12px; background:var(--card); border:1px solid var(--settlement-border); border-radius:10px; min-width:0; }
 .settlement-metric>span { color:var(--muted); font-size:12px; }

@@ -79,6 +79,7 @@ const schema = z.object({
 
   // Admin panel
   HTTP_PORT: z.coerce.number().int().positive().default(3000),
+  BASKETBALLGOD_APP_URL: z.string().url().refine((value) => new URL(value).protocol === 'https:', 'BASKETBALLGOD_APP_URL должен использовать HTTPS').optional(),
   ADMIN_USERNAME: z.string().min(1).default('admin'),
   ADMIN_PASSWORD: z.string().min(4, 'ADMIN_PASSWORD слишком короткий'),
   SESSION_SECRET: z.string().min(8, 'SESSION_SECRET слишком короткий'),

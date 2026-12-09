@@ -20,7 +20,11 @@ import { isPlayerStatus, playerStatus, playerStatusLabel } from '../domain/playe
 import {
   listPlayers,
   getByLogin,
+  getPlayerById,
   upsertPlayer,
+  listPlayerApplications,
+  reviewPlayerApplication,
+  updatePlayerUniform,
   setActive,
   setPlayerEmployee,
   setPlayerNotes,
@@ -36,6 +40,7 @@ import {
   getBudgetById,
   getCharges,
   getChargesForBudgets,
+  getChargeById,
   setChargePaid,
   deleteBudget,
   deleteDraftMonth,
@@ -81,6 +86,7 @@ import { monthLabel, isoToRu } from '../domain/dates.js';
 import { formatFullName } from '../domain/messages.js';
 import { sharedCoachBudgetsReady, usesCommonBudget, usesSharedCoach, usesUnifiedDebtorReminder } from '../domain/budget.js';
 import type { Team, Player, PlayerTeam, BudgetTeam, Charge, Budget, BudgetCorrection, MonthlyPayout, MonthlyPayoutItem, PayoutTransfer, PayoutRecipient, ScheduleSource } from '../db/types.js';
+import { registerPlayerAppRoutes } from './playerApp.js';
 
 const COOKIE = 'bbg_auth';
 const PUBLIC = new Set(['/login', '/healthz']);
@@ -129,11 +135,13 @@ export async function buildServer(bot: Bot) {
   // Авторизация на все остальные маршруты
   app.addHook('preHandler', async (req, reply) => {
     const path = req.url.split('?')[0] ?? '/';
-    if (PUBLIC.has(path) || path.startsWith('/webhook/')) return;
+    if (PUBLIC.has(path) || path.startsWith('/webhook/') || path === '/player-app' || path.startsWith('/api/player-app/')) return;
     if (!isAuthed(req)) {
       redirect(reply, '/login');
     }
   });
+
+  registerPlayerAppRoutes(app, bot);
 
   // ── Login ────────────────────────────────────────────────
   const checkTelegramHealth = createTelegramHealthCheck(api);
@@ -322,6 +330,7 @@ export async function buildServer(bot: Bot) {
     const sort = q.sort === 'chat_status' || (q.sort && PLAYER_SORTS[q.sort]) ? q.sort : 'name';
     const dir: 'asc' | 'desc' = q.dir === 'desc' ? 'desc' : 'asc';
     const players = await listPlayers();
+    const applications = await listPlayerApplications('PENDING');
     const chatStatuses = new Map<string, ChatStatus>();
     await syncMemberTags(api, players, {
       onStatus: (player, status) => chatStatuses.set(player.tg_login.toLowerCase(), status),
@@ -377,7 +386,16 @@ export async function buildServer(bot: Bot) {
       )
       .join('');
 
+    const applicationRows = applications.map((a) => `<div class="card">
+      <h3 style="margin:0 0 8px">${esc(a.name)} · ${a.requested_team}</h3>
+      <div class="muted">${esc(a.tg_login)} · ${a.height_cm} см · ${a.weight_kg} кг · ДР ${esc(isoDate(a.birth_date))}<br>
+        Футболка ${esc(a.shirt_size)} · шорты ${esc(a.shorts_size)} · ${esc(a.personal_email)}</div>
+      <div class="row" style="margin-top:10px">
+        <form method="post" action="/players/applications/${a.id}"><input type="hidden" name="decision" value="APPROVED"><button>Одобрить и добавить</button></form>
+        <form method="post" action="/players/applications/${a.id}"><input type="hidden" name="decision" value="REJECTED"><button class="ghost">Отклонить</button></form>
+      </div></div>`).join('');
     const body = `<h1>Игроки <span class="muted">(${players.length})</span></h1>
+      ${applications.length ? `<h2>Заявки игроков <span class="muted">(${applications.length})</span></h2>${applicationRows}` : ''}
       <div class="card muted">Правки в этом разделе пишутся в БД — это единственный источник правды. Бейджи Telegram синхронизируются автоматически при открытии списка.</div>
       <details class="card"><summary style="cursor:pointer;font-weight:600;font-size:1.05rem">Добавить / обновить игрока</summary>
         <div style="margin-top:12px">${playerForm()}</div></details>
@@ -411,6 +429,14 @@ export async function buildServer(bot: Bot) {
     if (!player) return redirect(reply, '/players', 'Игрок не найден');
     const body = `<h1>Изменить игрока</h1>
       <div class="card">${playerForm(player)}</div>
+      <div class="card"><h2>Личные данные игрока</h2>
+        <div class="muted">Рост ${player.height_cm ?? '—'} см · вес ${player.weight_kg ?? '—'} кг · дата рождения ${esc(isoDate(player.birth_date))}<br>
+          Футболка ${esc(player.shirt_size ?? '—')} · шорты ${esc(player.shorts_size ?? '—')} · email ${esc(player.personal_email ?? '—')}</div></div>
+      <div class="card"><h2>Форма</h2><form method="post" action="/players/uniform">
+        <input type="hidden" name="login" value="${esc(player.tg_login)}">
+        <label>Номер формы</label><input name="jersey_number" value="${esc(player.jersey_number ?? '')}">
+        <label><input type="checkbox" name="uniform_issued" value="yes" ${player.uniform_issued ? 'checked' : ''} style="width:auto"> Форма выдана</label>
+        <button>Сохранить</button></form></div>
       <div class="card"><a href="/players">← к списку игроков</a></div>`;
     return html(reply, layout('Изменить игрока', body));
   });
@@ -453,6 +479,26 @@ export async function buildServer(bot: Bot) {
             : tags.absent ? 'Игрок сохранён. Бейдж не назначен: игрока нет среди обычных участников общего чата'
               : 'Игрок сохранён, но Telegram не дал назначить бейдж. Синхронизация повторится при следующем открытии раздела «Игроки»';
     return redirect(reply, '/players', message);
+  });
+
+  app.post('/players/uniform', async (req, reply) => {
+    const body = req.body as Record<string, string>;
+    const login = (body.login ?? '').trim();
+    const player = login ? await getByLogin(login) : null;
+    if (!player) return redirect(reply, '/players', 'Игрок не найден');
+    await updatePlayerUniform({ tgLogin: player.tg_login, jerseyNumber: (body.jersey_number ?? '').trim() || null,
+      uniformIssued: body.uniform_issued === 'yes' });
+    return redirect(reply, `/players/edit?login=${encodeURIComponent(player.tg_login)}`, 'Данные формы сохранены');
+  });
+
+  app.post('/players/applications/:id', async (req, reply) => {
+    const id = Number((req.params as { id: string }).id);
+    const decision = (req.body as Record<string, string>).decision;
+    if (!Number.isSafeInteger(id) || id < 1 || (decision !== 'APPROVED' && decision !== 'REJECTED')) {
+      return redirect(reply, '/players', 'Некорректное решение по заявке');
+    }
+    const player = await reviewPlayerApplication(id, decision);
+    return redirect(reply, '/players', player || decision === 'REJECTED' ? 'Решение по заявке сохранено' : 'Заявка не найдена или уже рассмотрена');
   });
 
   // Быстрое редактирование ячейки «Команда» в списке игроков.
@@ -1547,10 +1593,18 @@ export async function buildServer(bot: Bot) {
     const id = Number((req.params as { id: string }).id);
     const body = req.body as { value?: string; all?: string };
     const value = body.value === 'yes';
+    const previous = await getChargeById(id);
     const charge = await setChargePaid(id, value);
     if (!charge) return redirect(reply, '/collections', 'Оплата не найдена');
     await refreshBudgetMessage(api, charge.budget_id).catch(() => undefined);
     const budget = await getBudgetById(charge.budget_id);
+    if (value && !previous?.paid) {
+      const player = charge.player_id ? await getPlayerById(charge.player_id) : await getByLogin(charge.tg_login);
+      if (player?.tg_user_id) {
+        await api.sendMessage(player.tg_user_id, 'Администратор отметил, что твой взнос сдан. Спасибо!')
+          .catch((err) => log.warn(`[player-app] уведомление об оплате не доставлено игроку ${player.tg_login}:`, (err as Error).message));
+      }
+    }
     // Сохраняем явно выбранный пользователем режим. По умолчанию сдавшие скрыты,
     // поэтому после «Перевёл» строка исчезает, а список остаётся отфильтрованным.
     const showAll = body.all === '1';

@@ -17,10 +17,15 @@ async function main(): Promise<void> {
   // 2. HTTP-сервер: healthcheck, админ-панель, (опц.) Telegram webhook.
   const app = await buildServer(bot);
   await app.listen({ host: '0.0.0.0', port: env.HTTP_PORT });
-  log.info(`[http] слушаю на :${env.HTTP_PORT} (админ-панель / healthz)`);
+  log.info(`[http] слушаю на :${env.HTTP_PORT} (админ-панель / healthz / player-app)`);
 
   // 3. Telegram-бот: webhook или long polling.
   await setupBotCommandsMenu().catch((e) => log.warn('[bot] меню команд', (e as Error).message));
+  if (env.BASKETBALLGOD_APP_URL) {
+    await bot.api.setChatMenuButton({
+      menu_button: { type: 'web_app', text: 'Кабинет игрока', web_app: { url: env.BASKETBALLGOD_APP_URL } },
+    }).catch((e) => log.warn('[bot] меню Mini App не установлено:', (e as Error).message));
+  }
   if (env.TELEGRAM_USE_WEBHOOK && env.WEBHOOK_DOMAIN && env.WEBHOOK_SECRET) {
     await bot.init();
     const url = `${env.WEBHOOK_DOMAIN}/webhook/${env.WEBHOOK_SECRET}`;

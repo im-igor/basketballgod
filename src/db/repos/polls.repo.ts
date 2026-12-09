@@ -89,3 +89,35 @@ export async function getVotes(pollId: string): Promise<PollVoteRow[]> {
   );
   return rows;
 }
+
+export async function listPollsAndPlayerVotes(input: {
+  teams: Team[];
+  eventUids: string[];
+  telegramUserId: number;
+}): Promise<Array<{
+  poll_id: string;
+  event_uid: string;
+  team: Team;
+  chat_id: number;
+  message_id: number;
+  thread_id: number | null;
+  question: string;
+  options: string[];
+  option_ids: number[] | null;
+}>> {
+  if (!input.teams.length || !input.eventUids.length) return [];
+  const { rows } = await query(
+    `select s.poll_id, s.event_uid, s.team, s.chat_id, s.message_id, s.thread_id,
+       s.question, s.options,
+       v.option_ids
+     from poll_sessions s
+     left join poll_votes v on v.poll_id = s.poll_id and v.tg_user_id = $3
+     where s.team = any($1::text[]) and s.event_uid = any($2::text[])
+     order by s.created_at desc`,
+    [input.teams, input.eventUids, input.telegramUserId],
+  );
+  return rows as Array<{
+    poll_id: string; event_uid: string; team: Team; chat_id: number; message_id: number;
+    thread_id: number | null; question: string; options: string[]; option_ids: number[] | null;
+  }>;
+}

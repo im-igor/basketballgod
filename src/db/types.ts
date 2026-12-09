@@ -16,6 +16,32 @@ export interface Player {
   active_from: string | null;
   active_to: string | null;
   notes: string | null;
+  height_cm: number | null;
+  weight_kg: number | null;
+  birth_date: string | null;
+  shirt_size: string | null;
+  shorts_size: string | null;
+  personal_email: string | null;
+  jersey_number: string | null;
+  uniform_issued: boolean;
+}
+
+export interface PlayerApplication {
+  id: number;
+  tg_user_id: number;
+  tg_login: string;
+  name: string;
+  requested_team: Team;
+  height_cm: number;
+  weight_kg: number;
+  birth_date: string;
+  shirt_size: string;
+  shorts_size: string;
+  personal_email: string;
+  status: 'PENDING' | 'APPROVED' | 'REJECTED';
+  created_at: string | Date;
+  updated_at: string | Date;
+  reviewed_at: string | Date | null;
 }
 
 export interface Tariffs {

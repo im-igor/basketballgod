@@ -149,6 +149,11 @@ export async function getCharges(budgetId: number): Promise<Charge[]> {
   return rows;
 }
 
+export async function getChargeById(chargeId: number): Promise<Charge | null> {
+  const { rows } = await query<Charge>('select * from charges where id = $1', [chargeId]);
+  return rows[0] ?? null;
+}
+
 /** Начисления для списка месяцев одним запросом, без запроса на каждый бюджет. */
 export async function getChargesForBudgets(budgetIds: number[]): Promise<Charge[]> {
   if (!budgetIds.length) return [];

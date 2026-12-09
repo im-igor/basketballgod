@@ -121,6 +121,8 @@ test('админка показывает тот же черновик и вып
     assert.equal(paidLocation.searchParams.has('all'), false);
     assert.equal(paidLocation.searchParams.get('msg'), 'Оплата обновлена');
     assert.equal(paidLocation.hash, '');
+    assert.equal(sent.length, 1);
+    assert.deepEqual(sent[0]!.slice(0, 2), [123, 'Администратор отметил, что твой взнос сдан. Спасибо!']);
     const afterPayment = await app.inject({ method: 'GET', url: paidLocation.pathname + paidLocation.search, headers: { cookie } });
     assert.match(afterPayment.body, /Оплата обновлена/);
     assert.match(afterPayment.body, /Не сдали \(0\)/);
@@ -132,6 +134,7 @@ test('админка показывает тот же черновик и вып
     assert.equal(unpaidLocation.searchParams.has('all'), false);
     assert.equal(unpaidLocation.searchParams.get('msg'), 'Оплата обновлена');
     assert.equal(unpaidLocation.hash, `#charge-${blackChargeId}`);
+    assert.equal(sent.length, 1, 'снятие отметки оплаты не отправляет уведомление');
 
     const coachUpdate = await post('/budgets/11-2026/coach', { team: 'RED', change: '-1' });
     assert.match(decodeURIComponent(String(coachUpdate.headers.location)), /Поправка/);
@@ -168,6 +171,7 @@ test('админка показывает тот же черновик и вып
     await assert.rejects(sendBudgetToChat(api as never, redBudget), /Пересобери бюджеты обеих команд/);
     await db.query('update budgets set details=$2 where id=$1', [blackBudget, JSON.stringify(readyDetails)]);
 
+    sent.length = 0;
     const draftSent = await post('/budgets/draft', { month: '11', year: '2026' });
     assert.match(decodeURIComponent(String(draftSent.headers.location)), /Черновики отправлены в личку/);
     assert.equal(sent.length, 2);

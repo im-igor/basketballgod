@@ -2,6 +2,7 @@ import type { BudgetDetails, BudgetTeam, ExtraFeeItem, Tariffs } from '../db/typ
 import { gameStatsRef } from '../gamefee/parser.js';
 import { monthLabel } from './dates.js';
 import { usesSharedCoach } from './budget.js';
+import { displayPlayerName, splitRosterName } from './playerName.js';
 
 export function escapeHtml(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -9,9 +10,7 @@ export function escapeHtml(s: string): string {
 
 /** Хранимое «Фамилия Имя Отчество» → «Имя Отчество Фамилия» (фамилия в конце). */
 export function formatFullName(name: string | null): string {
-  const t = (name ?? '').trim().split(/\s+/).filter(Boolean);
-  if (t.length >= 2) return `${t.slice(1).join(' ')} ${t[0]}`;
-  return name?.trim() ?? '';
+  return displayPlayerName(splitRosterName(name));
 }
 
 export function paymentBlock(sberUrl: string, tbankUrl: string): string {

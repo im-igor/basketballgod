@@ -8,6 +8,9 @@ export type BudgetTeam = Team | 'COMMON';
 export interface Player {
   id: number;
   name: string;
+  surname: string | null;
+  first_name: string | null;
+  patronymic: string | null;
   tg_login: string;
   tg_user_id: number | null;
   is_employee: boolean;
@@ -31,6 +34,9 @@ export interface PlayerApplication {
   tg_user_id: number;
   tg_login: string;
   name: string;
+  surname: string | null;
+  first_name: string | null;
+  patronymic: string | null;
   requested_team: Team;
   height_cm: number;
   weight_kg: number;

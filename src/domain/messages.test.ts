@@ -1,7 +1,7 @@
 import '../test/env.js';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { buildBudgetMessage } from './messages.js';
+import { buildBudgetMessage, formatFullName } from './messages.js';
 
 test('общий бюджет Red и Black показывает единый расчёт зала и тренера', () => {
   const tariffs = {
@@ -70,4 +70,9 @@ test('игроки в сообщении бюджета сортируются �
   });
   assert.ok(message.indexOf('Александр Андреевич Базаров') < message.indexOf('Владимир Владимирович Андросов'));
   assert.ok(message.indexOf('Владимир Владимирович Андросов') < message.indexOf('Николай Анатольевич Александров'));
+});
+
+test('отображаемое ФИО сборов строится как имя, отчество, фамилия; отчество необязательно', () => {
+  assert.equal(formatFullName('Александров Николай Анатольевич'), 'Николай Анатольевич Александров');
+  assert.equal(formatFullName('Александров Николай'), 'Николай Александров');
 });

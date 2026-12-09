@@ -9,6 +9,7 @@ import { listScheduledGamesInRange } from '../db/repos/scheduledGames.repo.js';
 import { listPollsAndPlayerVotes } from '../db/repos/polls.repo.js';
 import { listEvents } from '../google/calendar.js';
 import type { Player, PlayerApplication, Team } from '../db/types.js';
+import { composeRosterName } from '../domain/playerName.js';
 
 type TelegramUser = { id: number; username?: string; first_name?: string; last_name?: string };
 type AppRequest = { headers: { 'x-telegram-init-data'?: string } };
@@ -72,6 +73,9 @@ function asSafeProfile(player: Player | null, application: PlayerApplication | n
   if (!source) return null;
   return {
     name: source.name,
+    surname: source.surname ?? '',
+    first_name: source.first_name ?? '',
+    patronymic: source.patronymic ?? '',
     tg_login: telegramUsername ? `@${telegramUsername}` : player?.tg_login ?? application?.tg_login ?? '',
     height_cm: source.height_cm,
     weight_kg: source.weight_kg,
@@ -189,7 +193,11 @@ export function registerPlayerAppRoutes(app: FastifyInstance, _bot: Bot): void {
     const user = verifiedTelegramUser((req as AppRequest).headers['x-telegram-init-data']);
     if (!user) return reply.code(401).send({ error: 'Не удалось проверить Telegram. Открой Mini App из Telegram.' });
     const body = req.body as Record<string, unknown>;
-    const name = typeof body.name === 'string' ? body.name.trim() : '';
+    const surname = typeof body.surname === 'string' ? body.surname.trim() : '';
+    const firstName = typeof body.first_name === 'string' ? body.first_name.trim() : '';
+    const patronymicValue = typeof body.patronymic === 'string' ? body.patronymic.trim() : '';
+    const patronymic = patronymicValue || null;
+    const name = composeRosterName({ surname, first_name: firstName, patronymic: patronymic ?? '' });
     const heightCm = Number(body.height_cm);
     const weightKg = Number(body.weight_kg);
     const birthDate = typeof body.birth_date === 'string' ? body.birth_date : '';
@@ -198,7 +206,8 @@ export function registerPlayerAppRoutes(app: FastifyInstance, _bot: Bot): void {
     const email = typeof body.personal_email === 'string' ? body.personal_email.trim() : '';
     const team = body.team === 'BLACK' ? 'BLACK' : body.team === 'RED' ? 'RED' : null;
     const player = await resolvePlayer(user);
-    if (!name || name.length > 120 || !Number.isInteger(heightCm) || heightCm < 120 || heightCm > 230
+    if (!surname || surname.length > 80 || !firstName || firstName.length > 80
+      || (patronymic?.length ?? 0) > 80 || !Number.isInteger(heightCm) || heightCm < 120 || heightCm > 230
       || !Number.isFinite(weightKg) || weightKg < 35 || weightKg > 250 || !isValidBirthDate(birthDate)
       || !shirtSize || shirtSize.length > 30 || !shortsSize || shortsSize.length > 30
       || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254 || (!player && !team)) {
@@ -207,13 +216,13 @@ export function registerPlayerAppRoutes(app: FastifyInstance, _bot: Bot): void {
     const requestedLogin = user.username ? `@${user.username}` : player?.tg_login ?? `tgid_${user.id}`;
     const loginOwner = user.username ? await getByLogin(requestedLogin) : null;
     const tgLogin = loginOwner && loginOwner.id !== player?.id ? `tgid_${user.id}` : requestedLogin;
-    const input = { name, height_cm: heightCm, weight_kg: weightKg, birth_date: birthDate,
+    const input = { name, surname, first_name: firstName, patronymic, height_cm: heightCm, weight_kg: weightKg, birth_date: birthDate,
       shirt_size: shirtSize, shorts_size: shortsSize, personal_email: email };
     if (player) {
       const updated = await updatePlayerProfile({ id: player.id, tgLogin, ...input });
       return { status: 'saved', profile: asSafeProfile(updated, null, user.username) };
     }
-    const application = await savePlayerApplication({ tgUserId: user.id, tgLogin, name, team: team!,
+    const application = await savePlayerApplication({ tgUserId: user.id, tgLogin, name, surname, firstName, patronymic, team: team!,
       heightCm, weightKg, birthDate, shirtSize, shortsSize, email });
     return { status: application.status.toLowerCase() };
   });

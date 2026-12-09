@@ -1,6 +1,7 @@
 import { pool, query } from '../pool.js';
 import type { Player, PlayerApplication, PlayerStatus, PlayerTeam, Team } from '../types.js';
 import { computeActivityDates } from '../../domain/activity.js';
+import { splitRosterName } from '../../domain/playerName.js';
 
 export async function listPlayers(team?: Team): Promise<Player[]> {
   const { rows } = team
@@ -44,6 +45,9 @@ export async function updatePlayerProfile(input: {
   id: number;
   tgLogin: string;
   name: string;
+  surname: string;
+  first_name: string;
+  patronymic: string | null;
   height_cm: number;
   weight_kg: number;
   birth_date: string;
@@ -52,10 +56,11 @@ export async function updatePlayerProfile(input: {
   personal_email: string;
 }): Promise<Player | null> {
   const { rows } = await query<Player>(
-    `update players set name = $2, tg_login = $3, height_cm = $4, weight_kg = $5, birth_date = $6::date,
-       shirt_size = $7, shorts_size = $8, personal_email = $9, updated_at = now()
+    `update players set name = $2, surname = $3, first_name = $4, patronymic = $5,
+       tg_login = $6, height_cm = $7, weight_kg = $8, birth_date = $9::date,
+       shirt_size = $10, shorts_size = $11, personal_email = $12, updated_at = now()
      where id = $1 returning *`,
-    [input.id, input.name, input.tgLogin, input.height_cm, input.weight_kg, input.birth_date,
+    [input.id, input.name, input.surname, input.first_name, input.patronymic, input.tgLogin, input.height_cm, input.weight_kg, input.birth_date,
       input.shirt_size, input.shorts_size, input.personal_email],
   );
   return rows[0] ?? null;
@@ -84,6 +89,9 @@ export async function savePlayerApplication(input: {
   tgUserId: number;
   tgLogin: string;
   name: string;
+  surname: string;
+  firstName: string;
+  patronymic: string | null;
   team: Team;
   heightCm: number;
   weightKg: number;
@@ -94,18 +102,19 @@ export async function savePlayerApplication(input: {
 }): Promise<PlayerApplication> {
   const { rows } = await query<PlayerApplication>(
     `insert into player_applications
-       (tg_user_id, tg_login, name, requested_team, height_cm, weight_kg, birth_date, shirt_size, shorts_size, personal_email)
-     values ($1,$2,$3,$4,$5,$6,$7::date,$8,$9,$10)
+       (tg_user_id, tg_login, name, surname, first_name, patronymic, requested_team, height_cm, weight_kg, birth_date, shirt_size, shorts_size, personal_email)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::date,$11,$12,$13)
      on conflict (tg_user_id) do update set
-       tg_login = excluded.tg_login, name = excluded.name, requested_team = excluded.requested_team,
+       tg_login = excluded.tg_login, name = excluded.name, surname = excluded.surname,
+       first_name = excluded.first_name, patronymic = excluded.patronymic, requested_team = excluded.requested_team,
        height_cm = excluded.height_cm, weight_kg = excluded.weight_kg, birth_date = excluded.birth_date,
        shirt_size = excluded.shirt_size, shorts_size = excluded.shorts_size,
        personal_email = excluded.personal_email,
        status = 'PENDING',
        updated_at = now()
      returning *`,
-    [input.tgUserId, input.tgLogin, input.name, input.team, input.heightCm, input.weightKg,
-      input.birthDate, input.shirtSize, input.shortsSize, input.email],
+    [input.tgUserId, input.tgLogin, input.name, input.surname, input.firstName, input.patronymic,
+      input.team, input.heightCm, input.weightKg, input.birthDate, input.shirtSize, input.shortsSize, input.email],
   );
   return rows[0]!;
 }
@@ -134,17 +143,18 @@ export async function reviewPlayerApplication(id: number, decision: 'APPROVED' |
       const byTelegramId = await client.query<Player>('select * from players where tg_user_id = $1 for update', [a.tg_user_id]);
       if (byTelegramId.rows[0]) {
         const updated = await client.query<Player>(
-          `update players set name=$2, height_cm=$3, weight_kg=$4, birth_date=$5, shirt_size=$6,
-             shorts_size=$7, personal_email=$8, updated_at=now() where id=$1 returning *`,
-          [byTelegramId.rows[0].id, a.name, a.height_cm, a.weight_kg, a.birth_date, a.shirt_size, a.shorts_size, a.personal_email],
+          `update players set name=$2, surname=$3, first_name=$4, patronymic=$5,
+             height_cm=$6, weight_kg=$7, birth_date=$8, shirt_size=$9,
+             shorts_size=$10, personal_email=$11, updated_at=now() where id=$1 returning *`,
+          [byTelegramId.rows[0].id, a.name, a.surname, a.first_name, a.patronymic, a.height_cm, a.weight_kg, a.birth_date, a.shirt_size, a.shorts_size, a.personal_email],
         );
         player = updated.rows[0] ?? null;
       } else {
         const inserted = await client.query<Player>(
           `insert into players
-             (name, tg_login, tg_user_id, team, active, height_cm, weight_kg, birth_date, shirt_size, shorts_size, personal_email)
-           values ($1,$2,$3,$4,true,$5,$6,$7,$8,$9,$10) returning *`,
-          [a.name, a.tg_login, a.tg_user_id, a.requested_team, a.height_cm, a.weight_kg, a.birth_date,
+             (name, surname, first_name, patronymic, tg_login, tg_user_id, team, active, height_cm, weight_kg, birth_date, shirt_size, shorts_size, personal_email)
+           values ($1,$2,$3,$4,$5,$6,$7,true,$8,$9,$10,$11,$12,$13) returning *`,
+          [a.name, a.surname, a.first_name, a.patronymic, a.tg_login, a.tg_user_id, a.requested_team, a.height_cm, a.weight_kg, a.birth_date,
             a.shirt_size, a.shorts_size, a.personal_email],
         );
         player = inserted.rows[0] ?? null;
@@ -173,11 +183,15 @@ export async function upsertPlayer(p: {
   active_to?: string | null;
   notes?: string | null;
 }): Promise<Player> {
+  const nameParts = splitRosterName(p.name);
   const { rows } = await query<Player>(
-    `insert into players (name, tg_login, team, is_employee, active, active_from, active_to, notes)
-     values ($1,$2,$3,$4,coalesce($5,true),$6,$7,$8)
+    `insert into players (name, surname, first_name, patronymic, tg_login, team, is_employee, active, active_from, active_to, notes)
+     values ($1,$2,$3,$4,$5,$6,$7,coalesce($8,true),$9,$10,$11)
      on conflict (tg_login) do update set
        name = excluded.name,
+       surname = excluded.surname,
+       first_name = excluded.first_name,
+       patronymic = excluded.patronymic,
        team = excluded.team,
        is_employee = excluded.is_employee,
        active = excluded.active,
@@ -188,13 +202,9 @@ export async function upsertPlayer(p: {
      returning *`,
     [
       p.name,
-      p.tg_login,
-      p.team,
-      p.is_employee ?? false,
-      p.active ?? null,
-      p.active_from ?? null,
-      p.active_to ?? null,
-      p.notes ?? null,
+      nameParts.surname, nameParts.first_name || null, nameParts.patronymic || null,
+      p.tg_login, p.team, p.is_employee ?? false, p.active ?? null,
+      p.active_from ?? null, p.active_to ?? null, p.notes ?? null,
     ],
   );
   return rows[0]!;

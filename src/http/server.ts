@@ -268,6 +268,16 @@ export async function buildServer(bot: Bot) {
     return '<span class="badge black" data-chat-status="check_error" title="Telegram не дал проверить участника">Не проверено</span>';
   };
 
+  // Telegram calls are best-effort metadata syncs. Never hold an admin form
+  // response open while waiting for Bot API network calls or rate limits.
+  const syncTagsInBackground = (players: Player[], operation: string): void => {
+    setImmediate(() => {
+      void syncMemberTags(api, players).catch((err) => {
+        log.warn(`[players] фоновая синхронизация тегов после ${operation} не удалась`, (err as Error).message);
+      });
+    });
+  };
+
   // Клиентский фильтр списка игроков: контекстный поиск по ФИО + скрытие неактивных.
   // Работает поверх серверной сортировки, состояние чекбокса помним в localStorage.
   const playersFilterScript = `(function(){
@@ -336,9 +346,9 @@ export async function buildServer(bot: Bot) {
     const players = await listPlayers();
     const applications = await listPlayerApplications('PENDING');
     const chatStatuses = new Map<string, ChatStatus>();
-    await syncMemberTags(api, players, {
-      onStatus: (player, status) => chatStatuses.set(player.tg_login.toLowerCase(), status),
-    });
+    for (const player of players) {
+      chatStatuses.set(player.tg_login.toLowerCase(), player.tg_user_id ? 'check_error' : 'missing_id');
+    }
     const cmp = sort === 'chat_status'
       ? (a: Player, b: Player) => CHAT_STATUS_ORDER[chatStatuses.get(a.tg_login.toLowerCase()) ?? 'check_error']
         - CHAT_STATUS_ORDER[chatStatuses.get(b.tg_login.toLowerCase()) ?? 'check_error']
@@ -365,7 +375,7 @@ export async function buildServer(bot: Bot) {
                 </form>
               </dialog>`
             : '';
-          return `<tr data-name="${esc(p.name.toLowerCase())}" data-active="${p.active ? '1' : '0'}">
+          return `<tr data-name="${esc(p.name.toLowerCase())}" data-login="${esc(p.tg_login.toLowerCase())}" data-active="${p.active ? '1' : '0'}">
         <td>${esc(p.name)} ${noteButton}</td>
         <td class="muted">${esc(p.tg_login)}</td>
         <td><select class="player-status-select" data-player-status data-login="${esc(p.tg_login)}" data-status="${playerStatus(p)}" aria-label="Статус игрока ${esc(p.name)}">
@@ -400,7 +410,7 @@ export async function buildServer(bot: Bot) {
       </div></div>`).join('');
     const body = `<h1>Игроки <span class="muted">(${players.length})</span></h1>
       ${applications.length ? `<h2>Заявки игроков <span class="muted">(${applications.length})</span></h2>${applicationRows}` : ''}
-      <div class="card muted">Правки в этом разделе пишутся в БД — это единственный источник правды. Бейджи Telegram синхронизируются автоматически при открытии списка.</div>
+      <div class="card muted">Правки в этом разделе сразу пишутся в БД. Бейджи Telegram обновляются отдельно и не задерживают сохранение.</div>
       <details class="card"><summary style="cursor:pointer;font-weight:600;font-size:1.05rem">Добавить / обновить игрока</summary>
         <div style="margin-top:12px">${playerForm()}</div></details>
       <div class="card"><div class="row" style="align-items:end">
@@ -423,8 +433,26 @@ export async function buildServer(bot: Bot) {
         </tr></thead>
         <tbody>${rows}</tbody></table>
         <div id="player-empty" class="muted" style="display:none;padding:8px 10px">Никого не нашлось</div></div>
-      <script>${playersFilterScript}</script>`;
+      <script>${playersFilterScript}</script><script>
+        (function(){fetch('/players/chat-statuses',{method:'POST'}).then(function(r){return r.ok?r.json():null;}).then(function(statuses){
+          if(!statuses)return; Object.keys(statuses).forEach(function(login){
+            var row=Array.from(document.querySelectorAll('.players-table tbody tr')).find(function(tr){return tr.dataset.login===login;});
+            var cell=row&&row.querySelector('td:nth-child(4)'); if(!cell)return;
+            var status=statuses[login], labels={member:['yes','В чате'],left:['no','Не в чате'],missing_id:['black','Нет Telegram ID'],check_error:['black','Не проверено']};
+            var item=labels[status]||labels.check_error; cell.innerHTML='<span class="badge '+item[0]+'" data-chat-status="'+status+'">'+item[1]+'</span>';
+          });
+        }).catch(function(){});})();
+      </script>`;
     return html(reply, layout('Игроки', body, { flash: msg }));
+  });
+
+  app.post('/players/chat-statuses', async (_req, reply) => {
+    const players = await listPlayers();
+    const statuses: Record<string, ChatStatus> = {};
+    await syncMemberTags(api, players, {
+      onStatus: (player, status) => { statuses[player.tg_login.toLowerCase()] = status; },
+    });
+    return reply.send(statuses);
   });
 
   app.get('/players/edit', async (req, reply) => {
@@ -477,15 +505,8 @@ export async function buildServer(bot: Bot) {
       const old = await getByLogin(origLogin);
       if (old) await deletePlayer(old.id);
     }
-    const tags = await syncMemberTags(api, [player]);
-    const message = tags.tagged
-      ? 'Игрок сохранён, бейдж в Telegram назначен'
-      : tags.alreadyCorrect ? 'Игрок сохранён, бейдж в Telegram уже актуален'
-        : tags.skippedAdmins ? 'Игрок сохранён. Титул администратора Telegram оставлен без изменений'
-          : tags.missingId ? 'Игрок сохранён. Бейдж не назначен: игроку нужно открыть личный чат с ботом и нажать Start'
-            : tags.absent ? 'Игрок сохранён. Бейдж не назначен: игрока нет среди обычных участников общего чата'
-              : 'Игрок сохранён, но Telegram не дал назначить бейдж. Синхронизация повторится при следующем открытии раздела «Игроки»';
-    return redirect(reply, '/players', message);
+    syncTagsInBackground([player], 'сохранения игрока');
+    return redirect(reply, '/players', 'Игрок сохранён. Бейдж Telegram обновляется отдельно');
   });
 
   app.post('/players/uniform', async (req, reply) => {
@@ -523,14 +544,8 @@ export async function buildServer(bot: Bot) {
     if (!isPlayerStatus(b.status)) return reply.code(400).send('Неверный статус');
     const player = b.login ? await setPlayerStatus(b.login, b.status) : null;
     if (!player) return reply.code(404).send('Игрок не найден');
-    const tags = await syncMemberTags(api, [player]);
-    const message = tags.tagged
-      ? 'Статус сохранён, тег в Telegram обновлён'
-      : tags.skippedAdmins ? 'Статус сохранён. Титул администратора Telegram оставлен без изменений'
-        : tags.missingId ? 'Статус сохранён. Тег не обновлён: бот ещё не знает Telegram ID игрока. Игроку нужно нажать Start у бота'
-          : tags.absent ? 'Статус сохранён. Тег не обновлён: игрока нет среди обычных участников общего чата'
-            : 'Статус сохранён, но Telegram не дал обновить тег. Синхронизация повторится при следующем открытии раздела «Игроки»';
-    return { saved: true, tagUpdated: tags.tagged > 0, message };
+    syncTagsInBackground([player], 'изменения статуса игрока');
+    return { saved: true, tagUpdated: false, message: 'Статус сохранён. Тег Telegram обновляется отдельно' };
   });
 
   app.post('/players/employee', async (req, reply) => {
@@ -562,22 +577,16 @@ export async function buildServer(bot: Bot) {
 
   app.post('/players/delete', async (req, reply) => {
     const login = ((req.body as Record<string, string>).login ?? '').trim();
-    let tagRemoved = false;
-    let tagError = false;
     if (login) {
       const p = await getByLogin(login);
       if (p) {
-        const tags = await clearMemberTag(api, p);
-        tagRemoved = tags.tagged > 0;
-        tagError = tags.errors > 0;
         await deletePlayer(p.id);
+        setImmediate(() => {
+          void clearMemberTag(api, p).catch((err) => log.warn('[players] не удалось снять Telegram-бейдж при удалении игрока', (err as Error).message));
+        });
       }
     }
-    const message = tagRemoved
-      ? 'Игрок удалён из БД, бейдж Telegram снят'
-      : tagError ? 'Игрок удалён из БД, но Telegram не дал снять бейдж'
-        : 'Игрок удалён из БД';
-    return redirect(reply, '/players', message);
+    return redirect(reply, '/players', 'Игрок удалён из БД. Бейдж Telegram будет снят отдельно');
   });
 
   // ── Tariffs ──────────────────────────────────────────────

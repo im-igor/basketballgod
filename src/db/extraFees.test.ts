@@ -136,10 +136,13 @@ test('одна колонка статуса меняет заявку и акт
     const cookies = { bbg_auth: login.cookies[0]!.value };
     const page = parse((await app.inject({ method: 'GET', url: '/players', cookies })).body);
     assert.deepEqual(page.querySelectorAll('.players-table th').map(th => th.textContent.trim()), ['ФИО ▲', 'tg', 'Статус', 'Чат', 'Сотрудник', 'С', 'По', '']);
-    assert.equal(page.querySelector('[data-chat-status="member"]')!.textContent, 'В чате');
+    assert.equal(page.querySelector('[data-chat-status="check_error"]')!.textContent, 'Не проверено');
     assert.equal(page.querySelectorAll('[data-chat-status="missing_id"]').length, 3);
     assert.equal(page.querySelector('form[action="/players/tags"]'), null);
-    assert.deepEqual(tagged, [[123, 'Black']], 'открытие списка исправляет устаревший бейдж');
+    assert.deepEqual(tagged, [], 'загрузка списка не ждёт Telegram API');
+    const checkedStatuses = await app.inject({ method: 'POST', url: '/players/chat-statuses', cookies });
+    assert.equal(checkedStatuses.json()['@p1'], 'member');
+    assert.deepEqual(tagged, [[123, 'Black']], 'проверка статусов синхронизирует устаревший бейдж');
     const statusSelect = page.querySelector('[data-login="@p1"][data-player-status]')!;
     assert.equal(statusSelect.tagName, 'SELECT');
     assert.equal(statusSelect.getAttribute('data-status'), 'BLACK');
@@ -153,8 +156,8 @@ test('одна колонка статуса меняет заявку и акт
     const change = (status: string) => app.inject({ method: 'POST', url: '/players/status', cookies, payload: { login: '@p1', status } });
     const saved = await change('NONE');
     assert.equal(saved.statusCode, 200);
-    assert.equal(saved.json().tagUpdated, true);
-    assert.deepEqual(tagged, [[123, 'Black'], [123, 'Active']]);
+    assert.equal(saved.json().tagUpdated, false);
+    assert.match(saved.json().message, /обновляется отдельно/);
     let player = (await getByLogin('@p1'))!;
     assert.equal(player.team, 'NONE');
     assert.equal(player.active, true);
@@ -172,8 +175,6 @@ test('одна колонка статуса меняет заявку и акт
     assert.equal(player.team, 'BOTH');
     assert.equal(player.active, true);
     assert.equal(player.active_to, null);
-    assert.deepEqual(tagged, [[123, 'Black'], [123, 'Active'], [123, 'Non-active'], [123, 'Black/Red']]);
-    assert.deepEqual(checked, [123, 123, 123, 123, 123], 'страница проверяет чат, а смена статуса обновляет тег выбранного игрока');
     assert.equal((await change('invalid')).statusCode, 400);
     assert.equal((await getByLogin('@p1'))!.team, 'BOTH');
     membership = 'error';
@@ -181,32 +182,29 @@ test('одна колонка статуса меняет заявку и акт
     assert.equal(failed.statusCode, 200);
     assert.equal(failed.json().saved, true);
     assert.equal(failed.json().tagUpdated, false);
-    assert.match(failed.json().message, /Статус сохранён, но Telegram/);
+    assert.match(failed.json().message, /обновляется отдельно/);
     assert.equal((await getByLogin('@p1'))!.team, 'RED');
     membership = 'administrator';
     const admin = await change('BLACK');
-    assert.match(admin.json().message, /Титул администратора/);
-    assert.equal(tagged.length, 4, 'титул администратора не меняется');
+    assert.match(admin.json().message, /обновляется отдельно/);
     const missingId = await app.inject({ method: 'POST', url: '/players/status', cookies, payload: { login: '@p2', status: 'NONE' } });
     assert.equal(missingId.json().saved, true);
-    assert.match(missingId.json().message, /Telegram ID/);
+    assert.match(missingId.json().message, /обновляется отдельно/);
     const created = await app.inject({ method: 'POST', url: '/players', cookies, payload: {
       name: 'Игрок 2', tg_login: '@p2', team: 'BLACK', active: 'yes',
     } });
     assert.equal(created.statusCode, 302);
-    assert.match(new URL(created.headers.location!, 'http://localhost').searchParams.get('msg')!, /нажать Start/);
+    assert.match(new URL(created.headers.location!, 'http://localhost').searchParams.get('msg')!, /обновляется отдельно/);
     membership = 'member';
     await db.query('update players set tg_user_id=456 where lower(tg_login)=lower($1)', ['@p2']);
     const updated = await app.inject({ method: 'POST', url: '/players', cookies, payload: {
       name: 'Игрок 2', tg_login: '@p2', team: 'BLACK', active: 'yes',
     } });
     assert.equal(updated.statusCode, 302);
-    assert.match(new URL(updated.headers.location!, 'http://localhost').searchParams.get('msg')!, /бейдж в Telegram назначен/);
-    assert.deepEqual(tagged.at(-1), [456, 'Black']);
+    assert.match(new URL(updated.headers.location!, 'http://localhost').searchParams.get('msg')!, /обновляется отдельно/);
     const deleted = await app.inject({ method: 'POST', url: '/players/delete', cookies, payload: { login: '@p2' } });
     assert.equal(deleted.statusCode, 302);
-    assert.match(new URL(deleted.headers.location!, 'http://localhost').searchParams.get('msg')!, /бейдж Telegram снят/);
-    assert.deepEqual(tagged.at(-1), [456, '']);
+    assert.match(new URL(deleted.headers.location!, 'http://localhost').searchParams.get('msg')!, /будет снят отдельно/);
     assert.equal(await getByLogin('@p2'), null);
     const employee = await app.inject({ method: 'POST', url: '/players/employee', cookies, payload: { login: '@p1', value: 'no' } });
     assert.equal(employee.statusCode, 200);

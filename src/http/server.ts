@@ -84,6 +84,7 @@ import { clearMemberTag, syncMemberTags } from '../services/memberTags.service.j
 import type { ChatStatus } from '../services/chatCheck.service.js';
 import { monthLabel, isoToRu } from '../domain/dates.js';
 import { formatFullName } from '../domain/messages.js';
+import { composeRosterName, splitRosterName } from '../domain/playerName.js';
 import { sharedCoachBudgetsReady, usesCommonBudget, usesSharedCoach, usesUnifiedDebtorReminder } from '../domain/budget.js';
 import type { Team, Player, PlayerTeam, BudgetTeam, Charge, Budget, BudgetCorrection, MonthlyPayout, MonthlyPayoutItem, PayoutTransfer, PayoutRecipient, ScheduleSource } from '../db/types.js';
 import { registerPlayerAppRoutes } from './playerApp.js';
@@ -217,14 +218,17 @@ export async function buildServer(bot: Bot) {
   const playerForm = (p?: Player): string => {
     const sel = (t: PlayerTeam) => (p?.team === t ? 'selected' : '');
     const chk = (b: boolean) => (b ? 'checked' : '');
+    const nameParts = splitRosterName(p?.name);
     return `<form method="post" action="/players">
       <input type="hidden" name="orig_login" value="${esc(p?.tg_login ?? '')}">
       <div class="row">
-        <div><label>ФИО</label><input name="name" value="${esc(p?.name ?? '')}" required></div>
-        <div><label>tg_login</label><input name="tg_login" value="${esc(p?.tg_login ?? '')}" placeholder="@login" required></div>
-        <div><label>Команда</label><select name="team"><option value="RED" ${sel('RED')}>Red</option><option value="BLACK" ${sel('BLACK')}>Black</option><option value="BOTH" ${sel('BOTH')}>Black/Red</option><option value="NONE" ${sel('NONE')}>Active (без заявки)</option></select></div>
+        <div><label>Фамилия</label><input name="surname" value="${esc(p?.surname ?? nameParts.surname)}" required></div>
+        <div><label>Имя</label><input name="first_name" value="${esc(p?.first_name ?? nameParts.first_name)}" required></div>
+        <div><label>Отчество</label><input name="patronymic" value="${esc(p?.patronymic ?? nameParts.patronymic)}"></div>
       </div>
       <div class="row" style="margin-top:8px">
+        <div><label>tg_login</label><input name="tg_login" value="${esc(p?.tg_login ?? '')}" placeholder="@login" required></div>
+        <div><label>Команда</label><select name="team"><option value="RED" ${sel('RED')}>Red</option><option value="BLACK" ${sel('BLACK')}>Black</option><option value="BOTH" ${sel('BOTH')}>Black/Red</option><option value="NONE" ${sel('NONE')}>Active (без заявки)</option></select></div>
         <div style="flex:0"><label>Сотрудник</label><input type="checkbox" name="is_employee" value="yes" ${chk(p?.is_employee ?? false)} style="width:auto"></div>
         <div style="flex:0"><label>Активен</label><input type="checkbox" name="active" value="yes" ${chk(p?.active ?? true)} style="width:auto"></div>
         <div><label>Активен с</label><input name="active_from" type="date" value="${esc(isoDate(p?.active_from))}"></div>
@@ -443,10 +447,13 @@ export async function buildServer(bot: Bot) {
 
   app.post('/players', async (req, reply) => {
     const b = req.body as Record<string, string>;
-    const name = (b.name ?? '').trim();
+    const nameParts = b.surname !== undefined || b.first_name !== undefined
+      ? { surname: (b.surname ?? '').trim(), first_name: (b.first_name ?? '').trim(), patronymic: (b.patronymic ?? '').trim() }
+      : splitRosterName(b.name);
+    const name = composeRosterName(nameParts);
     const tgLoginRaw = (b.tg_login ?? '').trim();
-    if (!name || !tgLoginRaw || !['RED', 'BLACK', 'BOTH', 'NONE'].includes(b.team ?? '')) {
-      return redirect(reply, '/players', 'Заполни ФИО, tg_login и команду');
+    if (!nameParts.surname || !nameParts.first_name || !tgLoginRaw || !['RED', 'BLACK', 'BOTH', 'NONE'].includes(b.team ?? '')) {
+      return redirect(reply, '/players', 'Заполни фамилию, имя, tg_login и команду');
     }
     const tgLogin = normalizeLogin(tgLoginRaw);
     // Согласуем даты: устаревший active_to (раньше active_from) обнуляем.

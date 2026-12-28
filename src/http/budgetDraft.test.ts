@@ -175,12 +175,19 @@ test('админка показывает тот же черновик и вып
     const draftSent = await post('/budgets/draft', { month: '11', year: '2026' });
     assert.match(decodeURIComponent(String(draftSent.headers.location)), /Черновики отправлены в личку/);
     assert.equal(sent.length, 2);
-    assert.ok(sent.every((message) => !('reply_markup' in (message[2] as Record<string, unknown>))));
+    for (const message of sent) {
+      const options = message[2] as { reply_markup: { inline_keyboard: { text: string; callback_data: string }[][] } };
+      const button = options.reply_markup.inline_keyboard[0]![0]!;
+      assert.equal(button.text, 'Опубликовать бюджет');
+      assert.match(button.callback_data, /^publish_budget:\d+:/);
+      assert.ok(Buffer.byteLength(button.callback_data) <= 64);
+    }
     sent.length = 0;
 
     const published = await post('/budgets/publish', { month: '11', year: '2026' });
     assert.match(decodeURIComponent(String(published.headers.location)), /Сборы отправлены/);
     assert.equal(sent.length, 2);
+    assert.ok(sent.every((message) => !('reply_markup' in (message[2] as Record<string, unknown>))));
     const publishedAgain = await post('/budgets/publish', { month: '11', year: '2026' });
     assert.match(decodeURIComponent(String(publishedAgain.headers.location)), /Нет неопубликованных/);
     assert.equal(sent.length, 2);

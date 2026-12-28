@@ -1,6 +1,9 @@
 import type { Budget, Player, Tariffs, Team, GameParticipant, ExtraFeeItem } from '../db/types.js';
 import { gameFeeForPlayer } from './gamefee.js';
 
+/** Сообщение проверки бюджета, которое можно показать администратору в Telegram. */
+export class BudgetValidationError extends Error {}
+
 /** Минимально нужная инфа о событии (чтобы не тащить тип google в домен). */
 export interface BudgetEvent {
   team: Team;

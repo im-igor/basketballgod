@@ -8,6 +8,7 @@ import { importCalendarSchedule } from './calendarScheduleImport.service.js';
 import { scheduledMatchupKey, matchesScheduledTeam } from '../domain/schedule.js';
 import { listPlayers } from '../db/repos/players.repo.js';
 import { getTariffs } from '../db/repos/tariffs.repo.js';
+import { BudgetValidationError } from '../domain/budget.js';
 import { gameStatsRef } from '../gamefee/parser.js';
 import { validateGame, type GamePlan } from './gameFee.service.js';
 import type { CalendarEvent } from '../google/calendar.js';
@@ -192,7 +193,7 @@ export async function importAutomaticGameStats(month: number, year: number, even
       }
     }
     if (errors.length) throw new Error(`Ошибка учёта игр. ${errors.join('; ')}`);
-    if (verifyOnly && additions.length) throw new Error('Появились новые игры. Пересобери и проверь бюджет');
+    if (verifyOnly && additions.length) throw new BudgetValidationError('Появились новые игры. Пересобери и проверь бюджет');
     if (!verifyOnly) {
       for (const { id, plan } of updates) {
         await client.query(

@@ -54,7 +54,7 @@ import { listPayoutTransfers, setPayoutTransfer } from '../db/repos/payoutTransf
 import { calculateMonthlyPayoutPreview } from '../services/monthlyPayout.service.js';
 import { listScheduledGames, listScheduleDuplicateGroups, listScheduledGamesInRange } from '../db/repos/scheduledGames.repo.js';
 import { listScheduleSources, upsertScheduleSource } from '../db/repos/scheduleSources.repo.js';
-import { buildAndSaveBudgets, recalcBudget, updateBudgetCorrection } from '../services/budget.service.js';
+import { buildAndSaveBudgets, monthBudgetsOf, recalcBudget, updateBudgetCorrection } from '../services/budget.service.js';
 import { correctionNote, isLegacyAutoCorrectionNote } from '../domain/budgetCorrections.js';
 import {
   registerManualGame,
@@ -74,7 +74,7 @@ import {
 import { scheduleSourceForUrl } from '../schedule/parser.js';
 import { reloadScheduler } from '../scheduler/cron.js';
 import {
-  sendBudgetToChat,
+  publishBudgetsByMonth,
   refreshBudgetMessage,
   sendDebtors,
   sendMonthlyDebtors,
@@ -1079,15 +1079,7 @@ export async function buildServer(bot: Bot) {
     if (!p) return redirect(reply, '/budgets', 'Неверный месяц/год');
     const back = `/budgets?month=${p.month}&year=${p.year}`;
     try {
-      let sent = 0;
-      const teams: BudgetTeam[] = usesCommonBudget(p.month, p.year) ? ['COMMON'] : ['RED', 'BLACK'];
-      for (const team of teams) {
-        const budget = await getBudget(team, p.month, p.year);
-        if (budget && budget.message_id == null) {
-          await sendBudgetToChat(api, budget.id);
-          sent++;
-        }
-      }
+      const { sent } = await publishBudgetsByMonth(api, p.month, p.year);
       return redirect(
         reply,
         back,
@@ -1097,18 +1089,6 @@ export async function buildServer(bot: Bot) {
       return redirect(reply, back, publicationErrorMessage(err));
     }
   });
-
-  // Исторические бюджеты состоят из RED/BLACK, начиная с декабря — из одного COMMON.
-  const monthBudgetsOf = async (month: number, year: number) => {
-    if (usesCommonBudget(month, year)) {
-      const common = await getBudget('COMMON', month, year);
-      return common ? [common] : [];
-    }
-    const found = await Promise.all(
-      (['RED', 'BLACK'] as Team[]).map((t) => getBudget(t, month, year)),
-    );
-    return found.filter((b): b is NonNullable<typeof b> => !!b);
-  };
 
   const renderPayoutSummary = (payout: MonthlyPayout, saved: boolean, transfers: PayoutTransfer[], returnTo = 'collections'): string => {
     const money = (value: number) => esc(new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 }).format(value)) + ' ₽';
@@ -1566,12 +1546,7 @@ export async function buildServer(bot: Bot) {
     if (!period) return redirect(reply, '/budgets', 'Неверный период бюджета');
     const seg = periodOf(period.month, period.year);
     try {
-      let sent = 0;
-      for (const b of await monthBudgetsOf(period.month, period.year)) {
-        if (b.message_id != null) continue;
-        await sendBudgetToChat(api, b.id);
-        sent++;
-      }
+      const { sent } = await publishBudgetsByMonth(api, period.month, period.year);
       return redirect(reply, `/budgets/${seg}`, `Сбор отправлен в чаты (команд: ${sent})`);
     } catch (err) {
       return redirect(reply, `/budgets/${seg}`, publicationErrorMessage(err));

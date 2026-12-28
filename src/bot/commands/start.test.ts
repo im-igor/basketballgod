@@ -19,7 +19,7 @@ test('/start привязывает Telegram ID к игроку для пров�
     await migrate();
     await db.query("insert into players (name, tg_login, team) values ('Тестовый Игрок', '@TestPlayer', 'RED')");
     const handlers = new Map<string, (ctx: Context) => Promise<void>>();
-    const bot = { command: (name: string, handler: (ctx: Context) => Promise<void>) => {
+    const bot = { callbackQuery() {}, command: (name: string, handler: (ctx: Context) => Promise<void>) => {
       handlers.set(name, handler);
     } } as unknown as Bot;
     registerCommands(bot);

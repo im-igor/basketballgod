@@ -1,5 +1,6 @@
+import { createHash } from 'node:crypto';
 import { withBudgetOperation } from '../db/pool.js';
-import { importAutomaticGameStats, sourcePeriod } from './automaticGameStats.service.js';
+import { GameStatsNotReadyError, importAutomaticGameStats, sourcePeriod } from './automaticGameStats.service.js';
 import { gameFeeForPlayer } from '../domain/gamefee.js';
 import type { Api } from 'grammy';
 import { env, TEAMS } from '../config/env.js';
@@ -13,7 +14,7 @@ import {
 import { getTariffs } from '../db/repos/tariffs.repo.js';
 import { listAllGamesForMonth } from '../db/repos/games.repo.js';
 import { buildBudgetMessage, buildDebtorsMessage, formatFullName, type ChargeView } from '../domain/messages.js';
-import { sharedCoachBudgetsReady, usesCommonBudget, usesSharedCoach } from '../domain/budget.js';
+import { BudgetValidationError, sharedCoachBudgetsReady, usesCommonBudget, usesSharedCoach } from '../domain/budget.js';
 import { gamesForPlayers } from '../domain/gamefee.js';
 import { chatStatusesByLogin, checkCollectionChatMembership } from './chatCheck.service.js';
 import { monthLabel } from '../domain/dates.js';
@@ -22,7 +23,7 @@ import { calendarFingerprint, correctionNote, isLegacyAutoCorrectionNote, snapsh
 import { listEvents } from '../google/calendar.js';
 import { log } from '../util/logger.js';
 import type { BudgetDetails, BudgetTeam, MonthlyPayout, Team } from '../db/types.js';
-import { updateBudgetCorrection } from './budget.service.js';
+import { monthBudgetsOf, updateBudgetCorrection } from './budget.service.js';
 import { buildMonthlyPayoutMessage } from '../domain/payouts.js';
 
 const payment = { sberUrl: env.PAYMENT_SBER_URL, tbankUrl: env.PAYMENT_TBANK_URL };
@@ -85,17 +86,34 @@ export async function renderBudgetFromDb(
   return { team: budget.team, chatId: budget.chat_id, messageId: budget.message_id, text };
 }
 
-/** Отправить сообщение сбора в чат команды и запомнить message_id. */
-export async function sendBudgetToChat(api: Api, budgetId: number): Promise<void> {
-  return withBudgetOperation(() => publishBudgetToChat(api, budgetId));
+// При пересборке id сохраняется. Кнопка должна публиковать только показанный текст.
+function draftVersion(text: string): string {
+  return createHash('sha256').update(text).digest('base64url').slice(0, 22);
 }
 
-async function publishBudgetToChat(api: Api, budgetId: number): Promise<void> {
+export async function sendBudgetToChat(api: Api, budgetId: number, version?: string): Promise<void> {
+  return withBudgetOperation(() => publishBudgetToChat(api, budgetId, version));
+}
+
+/** Команда бота и админка публикуют только сохранённые черновики за указанный месяц. */
+export async function publishBudgetsByMonth(api: Api, month: number, year: number) {
+  return withBudgetOperation(async () => {
+    const budgets = await monthBudgetsOf(month, year);
+    const drafts = budgets.filter((b) => b.details && b.message_id == null);
+    for (const draft of drafts) await publishBudgetToChat(api, draft.id);
+    return { sent: drafts.length, alreadyPublished: budgets.some((b) => b.message_id != null) };
+  });
+}
+
+async function publishBudgetToChat(api: Api, budgetId: number, version?: string): Promise<void> {
   let budget = await getBudgetById(budgetId);
-  if (!budget) throw new Error(`Бюджет #${budgetId} не найден`);
-  if (budget.message_id != null) throw new Error('Сбор уже опубликован в чате команды');
+  if (!budget) throw new BudgetValidationError(`Бюджет #${budgetId} не найден`);
+  if (budget.message_id != null) throw new BudgetValidationError('Сбор уже опубликован в чате команды');
   if (budget.details?.correction && !budget.details.correction.reviewed) {
-    throw new Error('Подтверди корректировки перед публикацией');
+    throw new BudgetValidationError('Подтверди корректировки перед публикацией');
+  }
+  if (budget.details?.game_stats_warnings?.length) {
+    throw new GameStatsNotReadyError(budget.details.game_stats_warnings);
   }
   // Старый подтверждённый черновик мог хранить прежний автотекст с названием команды.
   // Перед отправкой сохраняем тот же текст, который показан в предварительном просмотре.
@@ -104,7 +122,7 @@ async function publishBudgetToChat(api: Api, budgetId: number): Promise<void> {
     correctionToNormalize.note !== correctionNote(correctionToNormalize)) {
     await updateBudgetCorrection(budget.month, budget.year, { ...correctionToNormalize, note_edited: false });
     budget = await getBudgetById(budgetId);
-    if (!budget) throw new Error(`Бюджет #${budgetId} не найден`);
+    if (!budget) throw new BudgetValidationError(`Бюджет #${budgetId} не найден`);
   }
   const snapshot = budget.details?.event_snapshot;
   const correction = budget.details?.correction;
@@ -121,7 +139,7 @@ async function publishBudgetToChat(api: Api, budgetId: number): Promise<void> {
       if (key(current.events) !== key(snapshot.events) ||
         current.coach_rate !== snapshot.coach_rate || current.gym_rate !== snapshot.gym_rate ||
         current.locker_rate !== snapshot.locker_rate) {
-        throw new Error('Календарь или тарифы изменились после сборки. Пересобери и проверь черновик');
+        throw new BudgetValidationError('Календарь или тарифы изменились после сборки. Пересобери и проверь черновик');
       }
     }
     if (correction?.source_fingerprint) {
@@ -130,7 +148,7 @@ async function publishBudgetToChat(api: Api, budgetId: number): Promise<void> {
         listEvents('RED', sourceFrom, sourceTo), listEvents('BLACK', sourceFrom, sourceTo),
       ]);
       if (calendarFingerprint([...sourceRed, ...sourceBlack]) !== correction.source_fingerprint) {
-        throw new Error('Календарь прошлого месяца изменился. Пересобери и проверь корректировки');
+        throw new BudgetValidationError('Календарь прошлого месяца изменился. Пересобери и проверь корректировки');
       }
     }
   }
@@ -139,7 +157,7 @@ async function publishBudgetToChat(api: Api, budgetId: number): Promise<void> {
     const red = budget.team === 'RED' ? budget : other;
     const black = budget.team === 'BLACK' ? budget : other;
     if (!sharedCoachBudgetsReady(red, black)) {
-      throw new Error('Общий черновик устарел. Пересобери бюджеты обеих команд и проверь суммы перед публикацией');
+      throw new BudgetValidationError('Общий черновик устарел. Пересобери бюджеты обеих команд и проверь суммы перед публикацией');
     }
   }
   if (budget.details?.automatic_stats_verified) {
@@ -151,7 +169,7 @@ async function publishBudgetToChat(api: Api, budgetId: number): Promise<void> {
     const charges = await getCharges(budget.id);
     for (const c of charges) {
       if (!c.player_id || Number(c.game_amount) !== gameFeeForPlayer(c.player_id, games)) {
-        throw new Error('Начисления за игры изменились. Пересобери бюджет');
+        throw new BudgetValidationError('Начисления за игры изменились. Пересобери бюджет');
       }
     }
     const allCharges = budget.team === 'COMMON'
@@ -162,13 +180,16 @@ async function publishBudgetToChat(api: Api, budgetId: number): Promise<void> {
       }))).flat();
     for (const game of games) {
       if (game.participants.some((p) => allCharges.filter((c) => c.player_id === p.matched_player_id).length !== 1)) {
-        throw new Error('Не все участники игр включены в бюджет ровно один раз. Пересобери бюджет');
+        throw new BudgetValidationError('Не все участники игр включены в бюджет ровно один раз. Пересобери бюджет');
       }
     }
   }
   const rendered = await renderBudgetFromDb(budgetId);
-  if (!rendered) throw new Error(`Бюджет #${budgetId} не найден`);
-  if (rendered.messageId != null) throw new Error('Сбор уже опубликован в чате команды');
+  if (!rendered) throw new BudgetValidationError(`Бюджет #${budgetId} не найден`);
+  if (rendered.messageId != null) throw new BudgetValidationError('Сбор уже опубликован в чате команды');
+  if (version !== undefined && version !== draftVersion(rendered.text)) {
+    throw new BudgetValidationError('Черновик изменился. Проверь актуальный черновик перед публикацией.');
+  }
   const chat = rendered.team === 'COMMON' ? env.collectionChat : env.chats[rendered.team];
   const msg = await api.sendMessage(chat.chatId, rendered.text, {
     parse_mode: 'HTML',
@@ -200,30 +221,28 @@ export async function sendMonthlyPayoutToAdmins(
   return sent;
 }
 
-/**
- * Отправить черновики бюджета обеих команд за месяц админам в личку, читая уже
- * собранные бюджеты из БД (без пересчёта по календарю). Используется кнопкой в админке.
- */
+/** Админка и планировщик отправляют черновик всем админам, команда — её автору. */
 export async function sendBudgetDraftsByMonth(
   api: Api,
   month: number,
   year: number,
+  recipientId?: number,
 ): Promise<{ sent: number; deliveries: number; failures: number }> {
   let sent = 0;
   let deliveries = 0;
   let failures = 0;
-  const teams: BudgetTeam[] = usesCommonBudget(month, year) ? ['COMMON'] : TEAMS;
-  for (const team of teams) {
-    const budget = await getBudget(team, month, year);
-    if (!budget || !budget.details) continue;
+  const recipients = env.ADMIN_TG_IDS.filter((id) => recipientId === undefined || id === recipientId);
+  for (const budget of await monthBudgetsOf(month, year)) {
+    if (!budget.details || budget.message_id != null) continue;
     const rendered = await renderBudgetFromDb(budget.id);
-    if (!rendered) continue;
-    for (const adminId of env.ADMIN_TG_IDS) {
-      // Это копия для просмотра; правка и публикация доступны в админке.
+    if (!rendered || rendered.messageId != null) continue;
+    const callback = `publish_budget:${budget.id}:${draftVersion(rendered.text)}`;
+    for (const adminId of recipients) {
       try {
         await api.sendMessage(adminId, rendered.text, {
           parse_mode: 'HTML',
           link_preview_options: { is_disabled: true },
+          reply_markup: { inline_keyboard: [[{ text: 'Опубликовать бюджет', callback_data: callback }]] },
         });
         deliveries++;
       } catch (err) {

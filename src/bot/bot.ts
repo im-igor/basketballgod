@@ -7,7 +7,7 @@ import { registerChatMemberNotifications } from './chatMember.js';
 
 // Telegram по умолчанию не присылает chat_member. Явно запрашиваем все типы,
 // которые обрабатывает приложение, чтобы не потерять команды, голоса и события чата.
-export const BOT_ALLOWED_UPDATES = ['message', 'poll_answer', 'chat_member'] as const;
+export const BOT_ALLOWED_UPDATES = ['message', 'poll_answer', 'chat_member', 'callback_query'] as const;
 
 // apiRoot — HTTPS-релей к Bot API, если api.telegram.org заблокирован напрямую.
 export const bot = new Bot(env.TELEGRAM_BOT_TOKEN, {
@@ -27,8 +27,14 @@ registerChatMemberNotifications(bot);
 registerCommands(bot);
 
 export async function setupBotCommandsMenu(): Promise<void> {
-  await bot.api.setMyCommands([
+  const commands = [
     { command: 'help', description: 'Справка по командам' },
     { command: 'active', description: 'Активность игрока: /active @login yes|no' },
-  ]);
+  ];
+  await bot.api.setMyCommands(commands);
+  await Promise.all(env.ADMIN_TG_IDS.map((chat_id) => bot.api.setMyCommands([
+    ...commands,
+    { command: 'calc_budget', description: 'Собрать черновик за месяц · /calc_budget 01.2027' },
+    { command: 'publish_budget', description: 'Опубликовать бюджет · /publish_budget 01.2027' },
+  ], { scope: { type: 'chat', chat_id } })));
 }

@@ -1,5 +1,6 @@
 import type { Bot, Context } from 'grammy';
-import { adminOnly } from '../middlewares/auth.js';
+import { adminOnly, isAdmin } from '../middlewares/auth.js';
+import { registerBudgetCommands } from './budget.js';
 import { normalizeLogin } from '../../util/args.js';
 import { computeActivityDates } from '../../domain/activity.js';
 import { isoToRu } from '../../domain/dates.js';
@@ -14,6 +15,14 @@ const HELP = `<b>basketballgod — команды</b>
 
 <b>Управление:</b>
 Состав, бюджеты, оплаты, должники, игры и голосовалки управляются в админке.`;
+
+const helpFor = (ctx: Context) => isAdmin(ctx.from?.id) && ctx.chat?.type === 'private'
+  ? `${HELP}
+
+<b>Бюджет на месяц</b>
+/calc_budget 01.2027 — собрать или пересчитать черновик и получить его в личке
+/publish_budget 01.2027 — опубликовать готовый бюджет в чате`
+  : HELP;
 
 /** Текст аргументов команды (grammY типизирует ctx.match как string | RegExpMatchArray). */
 const argText = (ctx: Context): string => (typeof ctx.match === 'string' ? ctx.match : '');
@@ -31,8 +40,9 @@ function safe(handler: (ctx: Context) => Promise<void>) {
 }
 
 export function registerCommands(bot: Bot): void {
+  registerBudgetCommands(bot);
   bot.command('help', async (ctx) => {
-    await ctx.reply(HELP, { parse_mode: 'HTML' });
+    await ctx.reply(helpFor(ctx), { parse_mode: 'HTML' });
   });
 
   bot.command('start', safe(async (ctx) => {
@@ -55,7 +65,7 @@ export function registerCommands(bot: Bot): void {
         ? `\n\n✅ Ваш Telegram ID привязан к составу.${tagStatus}`
         : '\n\nДля проверки участия в чате нужен @username, совпадающий с записью в составе команды.'
       : '';
-    await ctx.reply(`${HELP}${status}`, { parse_mode: 'HTML' });
+    await ctx.reply(`${helpFor(ctx)}${status}`, { parse_mode: 'HTML' });
   }));
 
   // /active @login yes|no — меняет активность в БД (источник правды).

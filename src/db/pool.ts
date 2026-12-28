@@ -1,4 +1,5 @@
 import pg from 'pg';
+import { BudgetValidationError } from '../domain/budget.js';
 import { env } from '../config/env.js';
 
 // Числовые типы (numeric/int8) Postgres по умолчанию приходят строками.
@@ -52,7 +53,7 @@ export async function withBudgetOperation<T>(work: () => Promise<T>): Promise<T>
   try {
     const result = await client.query<{ locked: boolean }>('select pg_try_advisory_lock(3802027) as locked');
     locked = result.rows[0]?.locked === true;
-    if (!locked) throw new Error('Уже выполняется операция с бюджетом. Дождись завершения и повтори действие.');
+    if (!locked) throw new BudgetValidationError('Уже выполняется операция с бюджетом. Дождись завершения и повтори действие.');
     return await work();
   } finally {
     try {

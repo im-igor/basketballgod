@@ -14,7 +14,7 @@ import {
   setBudgetChatCheck,
   type ChargeInput,
 } from '../db/repos/budgets.repo.js';
-import { computeBudgets, usesCommonBudget, usesSharedCoach, type BudgetEvent, type GameForBudget, type TeamBudget } from '../domain/budget.js';
+import { BudgetValidationError, computeBudgets, usesCommonBudget, usesSharedCoach, type BudgetEvent, type GameForBudget, type TeamBudget } from '../domain/budget.js';
 import { reconcileActivityDates } from '../domain/activity.js';
 import { gameFeeForPlayer, gamesForPlayers } from '../domain/gamefee.js';
 import { buildBudgetMessage } from '../domain/messages.js';
@@ -24,6 +24,13 @@ import { checkCollectionChatMembership, checkTeamChatMembership } from './chatCh
 import type { BudgetCorrection, BudgetDetails, BudgetTeam, Player, Team } from '../db/types.js';
 
 const TEAMS: Team[] = ['RED', 'BLACK'];
+
+/** До декабря 2026 года у месяца два командных бюджета, затем один общий. */
+export async function monthBudgetsOf(month: number, year: number) {
+  const teams: BudgetTeam[] = usesCommonBudget(month, year) ? ['COMMON'] : TEAMS;
+  const found = await Promise.all(teams.map((team) => getBudget(team, month, year)));
+  return found.filter((b): b is NonNullable<typeof b> => !!b);
+}
 
 /** Активен ли игрок в указанном месяце (с учётом active_from / active_to). */
 function isActiveInMonth(p: Player, month: number, year: number): boolean {
@@ -59,9 +66,9 @@ export async function buildAndSaveBudgets(
   return withBudgetOperation(async () => {
     if (usesCommonBudget(month, year)) return buildAndSaveCommonBudget(month, year, api, mode);
     const existing = await Promise.all(TEAMS.map(team => getBudget(team, month, year)));
-    if (existing.some(b => b?.message_id != null)) throw new Error('Опубликованный бюджет нельзя редактировать');
-    if (mode === 'create' && existing.some(Boolean)) throw new Error('За этот месяц уже есть бюджет. Используй кнопку «Редактировать».');
-    if (mode === 'edit' && !existing.some(Boolean)) throw new Error('Черновик не найден');
+    if (existing.some(b => b?.message_id != null)) throw new BudgetValidationError('Опубликованный бюджет нельзя редактировать');
+    if (mode === 'create' && existing.some(Boolean)) throw new BudgetValidationError('За этот месяц уже есть бюджет. Используй кнопку «Редактировать».');
+    if (mode === 'edit' && !existing.some(Boolean)) throw new BudgetValidationError('Черновик не найден');
     return buildBudgets(month, year, teamsToProcess, api);
   });
 }
@@ -74,9 +81,9 @@ async function buildAndSaveCommonBudget(
   mode?: 'create' | 'edit',
 ): Promise<BuiltBudget[]> {
   const existing = await getBudget('COMMON', month, year);
-  if (existing?.message_id != null) throw new Error('Опубликованный бюджет нельзя изменить');
-  if (mode === 'create' && existing) throw new Error('За этот месяц уже есть бюджет. Используй кнопку «Редактировать».');
-  if (mode === 'edit' && !existing) throw new Error('Черновик не найден');
+  if (existing?.message_id != null) throw new BudgetValidationError('Опубликованный бюджет нельзя изменить');
+  if (mode === 'create' && existing) throw new BudgetValidationError('За этот месяц уже есть бюджет. Используй кнопку «Редактировать».');
+  if (mode === 'edit' && !existing) throw new BudgetValidationError('Черновик не найден');
 
   const { from, to } = monthRange(month, year);
   const sourceMonth = month === 1 ? 12 : month - 1;
@@ -103,7 +110,7 @@ async function buildAndSaveCommonBudget(
   for (const game of allGames) {
     if (!game.participants?.length || new Set(game.participants.map((p) => p.matched_player_id)).size !== game.participants.length ||
         game.participants.some((p) => !p.matched_player_id || !chargeable.has(p.matched_player_id))) {
-      throw new Error(`Игра #${game.id}: участники не попадут в бюджет или задвоены. Проверь состав и активность`);
+      throw new BudgetValidationError(`Игра #${game.id}: участники не попадут в бюджет или задвоены. Проверь состав и активность`);
     }
   }
   const events = [...redEvents, ...blackEvents];
@@ -127,7 +134,7 @@ async function buildAndSaveCommonBudget(
   const gymPer = active.length ? Math.ceil(gymTotal / active.length) : 0;
   const coachPer = active.length ? Math.ceil(coachTotal / active.length) : 0;
   const base = gymPer + coachPer;
-  if (base < 0) throw new Error('Зачёт превышает новый сбор. Уменьши корректировку или перенеси остаток на следующий месяц.');
+  if (base < 0) throw new BudgetValidationError('Зачёт превышает новый сбор. Уменьши корректировку или перенеси остаток на следующий месяц.');
   const games: GameForBudget[] = allGames.map((g) => ({ team: g.team, fee_per_player: g.fee_per_player, participants: g.participants }));
   const details: BudgetDetails = {
     total_players: active.length,
@@ -244,7 +251,7 @@ async function buildBudgets(month: number, year: number, teamsToProcess: Team[],
   for (const game of allGames) {
     if (!game.participants?.length || new Set(game.participants.map((p) => p.matched_player_id)).size !== game.participants.length ||
         game.participants.some((p) => !p.matched_player_id || !chargeable.has(p.matched_player_id))) {
-      throw new Error(`Игра #${game.id}: участники не попадут в бюджет или задвоены. Проверь состав и активность`);
+      throw new BudgetValidationError(`Игра #${game.id}: участники не попадут в бюджет или задвоены. Проверь состав и активность`);
     }
   }
   const games: GameForBudget[] = allGames.map((g) => ({
@@ -256,7 +263,7 @@ async function buildBudgets(month: number, year: number, teamsToProcess: Team[],
   const computed = computeBudgets({ month, year, tariffs, events, active, games });
   const previous = await Promise.all(TEAMS.map((team) => getBudget(team, month, year)));
   if (previous.some((budget) => budget?.message_id != null)) {
-    throw new Error('Опубликованный бюджет нельзя пересобрать. Корректировку внеси в следующий черновик.');
+    throw new BudgetValidationError('Опубликованный бюджет нельзя пересобрать. Корректировку внеси в следующий черновик.');
   }
   const previousByTeam = { RED: previous[0], BLACK: previous[1] };
   const priorCorrection = previous.find((budget) => budget?.details?.correction)?.details?.correction;
@@ -294,7 +301,7 @@ async function buildBudgets(month: number, year: number, teamsToProcess: Team[],
           correction.coach_delta[team] * correction.coach_rate) / result.details.players_team)
         : 0;
     const base = gymPer + coachPer;
-    if (base < 0) throw new Error('Зачёт превышает новый сбор. Уменьши корректировку или перенеси остаток на следующий месяц.');
+    if (base < 0) throw new BudgetValidationError('Зачёт превышает новый сбор. Уменьши корректировку или перенеси остаток на следующий месяц.');
 
     const details: BudgetDetails = {
       ...result.details,
@@ -377,7 +384,7 @@ export async function recalcBudget(
 ): Promise<RecalcResult | null> {
   const budget = await getBudgetById(budgetId);
   if (!budget || !budget.details) return null;
-  if (budget.message_id != null) throw new Error('Опубликованный бюджет нельзя изменить');
+  if (budget.message_id != null) throw new BudgetValidationError('Опубликованный бюджет нельзя изменить');
   const d = budget.details as BudgetDetails;
 
   const [tariffs, charges, allGames] = await Promise.all([
@@ -399,7 +406,7 @@ export async function recalcBudget(
     const gymPer = d.total_players > 0 ? Math.ceil(gymTotal / d.total_players) : 0;
     const coachPer = d.total_players > 0 ? Math.ceil(coachTotal / d.total_players) : 0;
     const base = gymPer + coachPer;
-    if (base < 0) throw new Error('Зачёт превышает новый сбор. Уменьши корректировку или перенеси остаток на следующий месяц.');
+    if (base < 0) throw new BudgetValidationError('Зачёт превышает новый сбор. Уменьши корректировку или перенеси остаток на следующий месяц.');
     const details: BudgetDetails = {
       ...d,
       gym_per_person: gymPer,
@@ -455,7 +462,7 @@ export async function recalcBudget(
     : d.players_team > 0 ? Math.ceil((effCoach * tariffs.coach_per_session +
       (correction?.coach_delta[budget.team] ?? 0) * (correction?.coach_rate ?? 0)) / d.players_team) : 0;
   const base = gymPer + coachPer;
-  if (base < 0) throw new Error('Зачёт превышает новый сбор. Уменьши корректировку или перенеси остаток на следующий месяц.');
+  if (base < 0) throw new BudgetValidationError('Зачёт превышает новый сбор. Уменьши корректировку или перенеси остаток на следующий месяц.');
 
   // Взносы за игры — по всему пулу месяца (кросс-команда учитывается по участнику).
   const gamesForBudget: GameForBudget[] = allGames.map((g) => ({
@@ -511,7 +518,7 @@ export async function updateBudgetCorrection(month: number, year: number, correc
     ? [await getBudget('COMMON', month, year)]
     : await Promise.all(TEAMS.map((team) => getBudget(team, month, year)));
   if (budgets.some((budget) => budget?.message_id != null)) {
-    throw new Error('Опубликованный бюджет нельзя изменить');
+    throw new BudgetValidationError('Опубликованный бюджет нельзя изменить');
   }
   for (const budget of budgets) if (budget) await recalcBudget(budget.id, { correction });
 }

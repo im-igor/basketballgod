@@ -216,6 +216,16 @@ const calendarOnly = { uid: 'calendar-only', team: 'BLACK' as const, summary: '�
 const manualOpts = { team: 'BLACK' as const, opponent: 'Opponent', date: '2026-10-20',
   logins: ['@p0','@p1','@p2','@p3','@p4'], coach: true, judge: false };
 
+test('повторная сборка бюджета учитывает судейство ручной игры ровно один раз', async () => {
+  await registerManualGame({ ...manualOpts, judge: true, refereeFee: 4000 }, 11, 2026);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await buildAndSaveBudgets(11, 2026);
+    const charges = await db.query<{ game_amount: number }>('select game_amount::int from charges');
+    assert.deepEqual(charges.rows.map((row) => row.game_amount), [1800, 1800, 1800, 1800, 1800]);
+    assert.equal(await countGames(), 1);
+  }
+});
+
 async function unavailableLeague() {
   await db.query("insert into schedule_sources (source,team,url,enabled) values ('MLBL','BLACK',$1,true)",
     ['https://moscow.ilovebasket.ru/schedule']);

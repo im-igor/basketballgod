@@ -55,7 +55,6 @@ export interface Tariffs {
   coach_per_game: number;
   gym_paid_price: number;
   locker_rent_price: number;
-  referee_default: number;
 }
 
 export interface CronConfig {
@@ -264,7 +263,8 @@ export interface Game {
   fee_per_player: number | null;
   participants: GameParticipant[];
   coach_present: boolean; // тренер был на игре → в взнос входит coach_per_game
-  judge: boolean; // был судья → в взнос входит referee_default
+  judge: boolean;
+  referee_fee: number | null; // сумма за судейство всего матча, учитывается только при judge
   month: number | null;
   year: number | null;
 }

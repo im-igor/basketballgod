@@ -604,7 +604,6 @@ export async function buildServer(bot: Bot) {
         ${field('coach_per_game', 'Тренер / игра', t.coach_per_game)}
         ${field('gym_paid_price', 'Зал (платный)', t.gym_paid_price)}
         ${field('locker_rent_price', 'Шкафчик', t.locker_rent_price)}
-        ${field('referee_default', 'Судья', t.referee_default)}
       </div><button style="margin-top:12px">Сохранить</button></form></div>`;
     return html(reply, layout('Тарифы', body, { flash: msg }));
   });
@@ -617,7 +616,6 @@ export async function buildServer(bot: Bot) {
       coach_per_game: num(b.coach_per_game),
       gym_paid_price: num(b.gym_paid_price),
       locker_rent_price: num(b.locker_rent_price),
-      referee_default: num(b.referee_default),
     });
     return redirect(reply, '/tariffs', 'Тарифы сохранены');
   });
@@ -745,6 +743,7 @@ export async function buildServer(bot: Bot) {
     const b = req.body as Record<string, string>;
     const key = (b.tag_key ?? '').trim().toUpperCase();
     if (!key) return redirect(reply, '/tags', 'Укажи ключ тега');
+    if (key === 'REFEREE_PRICE') return redirect(reply, '/tags', 'Стоимость судейства указывается при добавлении игры');
     await upsertTag({
       tag_key: key,
       tag_value: (b.tag_value ?? '').trim(),
@@ -1690,15 +1689,18 @@ export async function buildServer(bot: Bot) {
     const isPublished = (m: number | null, y: number | null) => budgets.some(b => b.month === m && b.year === y && b.message_id != null);
     const published = isPublished(budgetPeriod.month, budgetPeriod.year);
     const flagBtn = (g: (typeof games)[number], flag: 'coach' | 'judge') => {
+      if (flag === 'judge' && g.referee_fee == null) return '<span class="muted">без судьи</span>';
       const published = isPublished(g.month, g.year);
       const on = flag === 'coach' ? g.coach_present : g.judge;
       const nextCoach = flag === 'coach' ? !g.coach_present : g.coach_present;
       const nextJudge = flag === 'judge' ? !g.judge : g.judge;
-      const label = flag === 'coach' ? (on ? 'тренер был' : 'без тренера') : on ? 'судья был' : 'без судьи';
+      const refereeCost = g.referee_fee == null ? '' : esc(Number(g.referee_fee).toLocaleString('ru-RU')) + ' ₽';
+      const label = flag === 'coach' ? (on ? 'тренер был' : 'без тренера') : on ? refereeCost : 'без судьи';
+      const title = flag === 'coach' ? '' : ` title="${on ? 'Исключить судейство из расчёта' : 'Вернуть судейство в расчёт'} (${refereeCost})"`;
       return `<form class="inline" method="post" action="/games/${g.id}/flags" ${published ? 'onsubmit="return confirm(\'Сбор опубликован. Его суммы не изменятся; отметка тренера повлияет на начисления за месяц. Продолжить?\')"' : ''}>
         ${viewFields}<input type="hidden" name="coach_present" value="${nextCoach ? 'yes' : 'no'}">
         <input type="hidden" name="judge" value="${nextJudge ? 'yes' : 'no'}">
-        <button class="${on ? 'ok' : 'ghost'}">${label}</button></form>`;
+        <button class="${on ? 'ok' : 'ghost'}"${title}>${label}</button></form>`;
     };
     const rows = games
       .map((g) => {
@@ -1798,9 +1800,25 @@ export async function buildServer(bot: Bot) {
         ${manualPlayerField(roster)}
         <div class="row" style="margin-top:8px;align-items:center">
           <label class="inline" style="display:flex;gap:6px;align-items:center"><input type="checkbox" name="coach" value="yes" checked style="width:auto"> тренер был</label>
-          <label class="inline" style="display:flex;gap:6px;align-items:center"><input type="checkbox" name="judge" value="yes" style="width:auto"> был судья</label>
+          <label class="inline" style="display:flex;gap:6px;align-items:center"><input id="game-judge" type="checkbox" name="judge" value="yes" aria-controls="game-referee-cost"> был судья</label>
+          <div id="game-referee-cost" style="flex:0 1 200px">
+            <label for="game-referee-fee">Судейство за всю игру, ₽</label>
+            <input id="game-referee-fee" name="referee_fee" type="number" inputmode="decimal" min="0.01" step="0.01" max="9999999999.99" autocomplete="off">
+          </div>
           <div style="flex:0 0 auto"><button>Добавить игру</button></div>
         </div>
+        <script>(function () {
+          const judge = document.getElementById('game-judge');
+          const cost = document.getElementById('game-referee-cost');
+          const fee = document.getElementById('game-referee-fee');
+          function syncRefereeFee() {
+            cost.hidden = fee.disabled = !judge.checked;
+            fee.required = judge.checked;
+          }
+          judge.addEventListener('change', syncRefereeFee);
+          window.addEventListener('pageshow', syncRefereeFee);
+          syncRefereeFee();
+        })();</script>
       </form></div>`;
 
     const body = `<h1>Игры <span class="muted">${esc(monthLabel(month, year))}</span></h1>
@@ -1885,7 +1903,8 @@ export async function buildServer(bot: Bot) {
     let res;
     try {
       res = await registerManualGame(
-        { team, scheduledGameId: b.scheduled_game_id?.trim() || undefined, opponent: (b.opponent ?? '').trim() || null, date, logins, coach: b.coach === 'yes', judge: b.judge === 'yes' },
+        { team, scheduledGameId: b.scheduled_game_id?.trim() || undefined, opponent: (b.opponent ?? '').trim() || null,
+          date, logins, coach: b.coach === 'yes', judge: b.judge === 'yes', refereeFee: b.referee_fee },
         my.month,
         my.year,
       );

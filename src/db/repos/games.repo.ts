@@ -11,12 +11,13 @@ export async function saveGame(g: {
   participants: GameParticipant[];
   coach_present?: boolean;
   judge?: boolean;
+  referee_fee?: number | null;
   month: number;
   year: number;
 }): Promise<Game> {
   const { rows } = await query<Game>(
-    `insert into games (event_uid, team, opponent, played_on, stat_url, fee_per_player, participants, coach_present, judge, month, year)
-     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+    `insert into games (event_uid, team, opponent, played_on, stat_url, fee_per_player, participants, coach_present, judge, referee_fee, month, year)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
      returning *`,
     [
       g.event_uid,
@@ -28,6 +29,7 @@ export async function saveGame(g: {
       JSON.stringify(g.participants),
       g.coach_present ?? true,
       g.judge ?? false,
+      g.referee_fee ?? null,
       g.month,
       g.year,
     ],

@@ -3,7 +3,7 @@ import type { Tariffs } from '../types.js';
 
 export async function getTariffs(): Promise<Tariffs> {
   const { rows } = await query<Tariffs>(
-    `select coach_per_session, coach_per_game, gym_paid_price, locker_rent_price, referee_default
+    `select coach_per_session, coach_per_game, gym_paid_price, locker_rent_price
      from tariffs where id = 1`,
   );
   if (!rows[0]) throw new Error('Тарифы не инициализированы — запусти миграции');
@@ -17,7 +17,6 @@ function normalizeTariffs(row: Tariffs): Tariffs {
     coach_per_game: Number(row.coach_per_game),
     gym_paid_price: Number(row.gym_paid_price),
     locker_rent_price: Number(row.locker_rent_price),
-    referee_default: Number(row.referee_default),
   };
 }
 
@@ -28,16 +27,14 @@ export async function updateTariffs(t: Partial<Tariffs>): Promise<Tariffs> {
        coach_per_game    = coalesce($2, coach_per_game),
        gym_paid_price    = coalesce($3, gym_paid_price),
        locker_rent_price = coalesce($4, locker_rent_price),
-       referee_default   = coalesce($5, referee_default),
        updated_at = now()
      where id = 1
-     returning coach_per_session, coach_per_game, gym_paid_price, locker_rent_price, referee_default`,
+     returning coach_per_session, coach_per_game, gym_paid_price, locker_rent_price`,
     [
       t.coach_per_session ?? null,
       t.coach_per_game ?? null,
       t.gym_paid_price ?? null,
       t.locker_rent_price ?? null,
-      t.referee_default ?? null,
     ],
   );
   return normalizeTariffs(rows[0]!);

@@ -13,7 +13,7 @@ test('до ноября-2026 тренер делится по командам, 
     year: 2026,
     tariffs: {
       coach_per_session: 5000, coach_per_game: 0, gym_paid_price: 3000,
-      locker_rent_price: 0, referee_default: 0,
+      locker_rent_price: 0,
     },
     events: [
       { team: 'RED' as const, uid: 'r1', tags: { TYPE: 'TRAINING', COACH: 'PAID', GYM: 'PAID' } },

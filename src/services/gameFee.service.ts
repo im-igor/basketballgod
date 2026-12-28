@@ -17,7 +17,7 @@ import {
   listGameParticipantOverrides,
 } from '../db/repos/scheduledGames.repo.js';
 import { getTariffs } from '../db/repos/tariffs.repo.js';
-import { computeGameFee } from '../domain/gamefee.js';
+import { computeGameFee, manualRefereeFee } from '../domain/gamefee.js';
 import { resolveManualPlayers } from '../domain/manualRoster.js';
 import type { GameParticipant, Player, Tariffs, Team } from '../db/types.js';
 
@@ -234,10 +234,12 @@ export async function registerManualGame(
     logins: string[];
     coach: boolean;
     judge: boolean;
+    refereeFee?: string | number;
   },
   month: number,
   year: number,
 ): Promise<{ matched: number; unmatched: string[]; fee: number }> {
+  const refereeFee = manualRefereeFee(opts.judge, opts.refereeFee);
   const tariffs = await getTariffs();
   const scheduled = opts.scheduledGameId ? await getScheduledGameById(opts.scheduledGameId)
     : opts.team !== 'MIXED' && opts.date && opts.opponent
@@ -255,7 +257,9 @@ export async function registerManualGame(
   const coachPresent = scheduled?.coach_present ?? opts.coach;
   const matched = resolveManualPlayers(opts.logins, await listPlayers());
 
-  const fee = computeGameFee(tariffs, { coach_present: coachPresent, judge: opts.judge }, matched.length);
+  const fee = computeGameFee(tariffs, {
+    coach_present: coachPresent, judge: opts.judge, referee_fee: refereeFee,
+  }, matched.length);
   const participants: GameParticipant[] = matched.map((p) => ({
     name: p.name,
     tg_login: p.tg_login,
@@ -269,11 +273,11 @@ export async function registerManualGame(
       if (existing.rows.length) throw new Error('Для этой календарной игры уже есть начисление');
     }
     await client.query(
-      `insert into games (event_uid,team,opponent,played_on,stat_url,fee_per_player,participants,coach_present,judge,month,year)
-       values ($1,$2,$3,$4,null,$5,$6,$7,$8,$9,$10)`,
+      `insert into games (event_uid,team,opponent,played_on,stat_url,fee_per_player,participants,coach_present,judge,referee_fee,month,year)
+       values ($1,$2,$3,$4,null,$5,$6,$7,$8,$9,$10,$11)`,
       [scheduled?.calendar_event_id ?? null, opts.team, opts.opponent ?? (scheduled ?
         `${scheduled.team_a} — ${scheduled.team_b}` : null), scheduledDate ?? opts.date, fee,
-        JSON.stringify(participants), coachPresent, opts.judge, month, year],
+        JSON.stringify(participants), coachPresent, opts.judge, refereeFee, month, year],
     );
   });
   return { matched: matched.length, unmatched: [], fee };
@@ -291,7 +295,7 @@ export async function recomputeGameFee(
   if (!game) return null;
   const tariffs = await getTariffs();
   const played = game.participants?.length ?? 0;
-  const fee = computeGameFee(tariffs, flags, played);
+  const fee = computeGameFee(tariffs, { ...flags, referee_fee: game.referee_fee }, played);
   await updateGameFee(gameId, { coach_present: flags.coach_present, judge: flags.judge, fee_per_player: fee });
   return { month: game.month, year: game.year };
 }

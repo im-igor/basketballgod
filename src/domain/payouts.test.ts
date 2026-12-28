@@ -9,7 +9,6 @@ const tariffs: Tariffs = {
   coach_per_game: 4500,
   gym_paid_price: 25500,
   locker_rent_price: 3000,
-  referee_default: 3500,
 };
 
 test('суммирует тренировки обеих команд и игры с тренером', () => {

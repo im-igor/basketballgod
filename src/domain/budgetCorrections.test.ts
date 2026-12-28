@@ -7,7 +7,7 @@ import { calendarDifference, correctionNote, payoutCorrections, proposeCorrectio
 
 const tariffs: Tariffs = {
   coach_per_session: 5000, coach_per_game: 5000,
-  gym_paid_price: 25500, locker_rent_price: 3000, referee_default: 3500,
+  gym_paid_price: 25500, locker_rent_price: 3000,
 };
 const event = (uid: string, team: 'RED' | 'BLACK', paidGym: boolean): CalendarEvent => ({
   uid, team, summary: 'Тренировка', location: null,

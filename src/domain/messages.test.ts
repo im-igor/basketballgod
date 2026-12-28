@@ -6,7 +6,7 @@ import { buildBudgetMessage, formatFullName } from './messages.js';
 test('общий бюджет Red и Black показывает единый расчёт зала и тренера', () => {
   const tariffs = {
     gym_paid_price: 15000, coach_per_session: 6000, locker_rent_price: 0,
-    coach_per_game: 0, referee_default: 0,
+    coach_per_game: 0,
   };
   const calculation = `Всего участников: 15 Black + 20 Red = 35 чел.\n` +
     `Зал по четвергам - 4 трен. (делится на всех)\n` +
@@ -48,7 +48,7 @@ test('единый COMMON-бюджет не указывает команды в
     },
     tariffs: {
       gym_paid_price: 15000, coach_per_session: 6000, locker_rent_price: 0,
-      coach_per_game: 0, referee_default: 0,
+      coach_per_game: 0,
     },
     charges: [], games: [], payment: { sberUrl: 'sber', tbankUrl: 'tbank' },
   });
@@ -61,7 +61,7 @@ test('игроки в сообщении бюджета сортируются �
   const message = buildBudgetMessage({
     team: 'COMMON', month: 12, year: 2026,
     details: { total_players: 3, players_team: 3, players_other: 0, paid_gym_sessions: 0, coach_sessions: 0, gym_per_person: 0, coach_per_person: 0, base_per_person: 0 },
-    tariffs: { gym_paid_price: 0, coach_per_session: 0, locker_rent_price: 0, coach_per_game: 0, referee_default: 0 },
+    tariffs: { gym_paid_price: 0, coach_per_session: 0, locker_rent_price: 0, coach_per_game: 0 },
     charges: [
       { name: 'Александров Николай Анатольевич', tg_login: '@n', game_amount: 0, amount: 0, paid: false },
       { name: 'Андросов Владимир Владимирович', tg_login: '@v', game_amount: 0, amount: 0, paid: false },

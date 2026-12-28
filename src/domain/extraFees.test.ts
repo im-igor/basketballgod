@@ -13,7 +13,7 @@ const fee: ExtraFee = {
 const game: Game = {
   id: 1, team: 'BLACK', event_uid: null, opponent: 'Соперник', played_on: '2026-09-20',
   stat_url: 'https://moscow.ilovebasket.ru/games/1090210?apiUrl=https://reg.infobasket.su#protocol',
-  fee_per_player: 500, coach_present: true, judge: false, month: 10, year: 2026,
+  fee_per_player: 500, coach_present: true, judge: false, referee_fee: null, month: 10, year: 2026,
   participants: [{ name: 'Игрок 1', matched_player_id: 1 }],
 };
 const input: Parameters<typeof extraFeesForPlayer>[0] = {
@@ -153,7 +153,7 @@ test('Telegram показывает название, сумму разовог�
   const message = buildBudgetMessage({
     team: 'BLACK', month: 10, year: 2026,
     details: { total_players: 2, players_team: 2, players_other: 0, paid_gym_sessions: 0, coach_sessions: 0, gym_per_person: 1000, coach_per_person: 0, base_per_person: 1000 },
-    tariffs: { coach_per_game: 0, coach_per_session: 0, gym_paid_price: 0, locker_rent_price: 0, referee_default: 0 },
+    tariffs: { coach_per_game: 0, coach_per_session: 0, gym_paid_price: 0, locker_rent_price: 0 },
     charges: [
       { name: 'Игрок Первый', tg_login: '@first', game_amount: 500, extra_items: [{ ...item, title: 'Мед <допуск>' }], amount: 1880, paid: false },
       { name: 'Игрок Второй', tg_login: '@second', game_amount: 0, extra_items: [], amount: 1000, paid: true },

@@ -6,7 +6,6 @@ import { z } from 'zod';
  *   GYM=PAID
  *   COACH=PAID
  *   INVOLVED=ALL_BLACK
- *   REFEREE_PRICE=3500
  *   NOTES="Товарищеский матч"
  */
 
@@ -17,7 +16,6 @@ export const EventTagsSchema = z.object({
   INVOLVED: z
     .enum(['ALL_RED', 'ALL_BLACK', 'MIXED', 'PLAYED_RED', 'PLAYED_BLACK', 'PLAYED_MIXED'])
     .optional(),
-  REFEREE_PRICE: z.coerce.number().optional(),
   NOTES: z.string().optional(),
 });
 
@@ -59,7 +57,7 @@ export function parseTags(description: string | null | undefined): EventTags {
       const key = m[1]!.toUpperCase();
       // m[3] — содержимое кавычек, иначе m[2] как есть.
       const value = (m[3] !== undefined ? m[3] : m[2] ?? '').trim();
-      // NOTES — свободный текст, регистр сохраняем; остальные теги (enum/число) нормализуем в верхний регистр.
+      // NOTES — свободный текст, регистр сохраняем; остальные значения приводим к верхнему регистру.
       raw[key] = key === 'NOTES' ? value : value.toUpperCase();
     }
   }

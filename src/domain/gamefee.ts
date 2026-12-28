@@ -1,27 +1,33 @@
 import type { GameParticipant, Tariffs } from '../db/types.js';
 
-/**
- * Взнос за игру на одного сыгравшего.
- * Для TYPE=GAME это тренер за игру (coach_per_game), для TYPE=FRIENDLY — судья.
- * Делится на количество вышедших на паркет (тех, у кого минуты > 0).
- */
+/** Взнос за игру на одного сыгравшего с округлением вверх до рубля. */
 export function feePerPlayer(totalFee: number, playedCount: number): number {
   if (playedCount <= 0) return 0;
   return Math.ceil(totalFee / playedCount);
 }
 
-/**
- * Единая формула взноса за игру из пер-игровых флагов присутствия.
- * Тренер был → +coach_per_game; судья был → +referee_default. Делится на сыгравших.
- * Используется всеми путями регистрации/пересчёта, чтобы логика не расходилась.
- */
+/** При ручном вводе стоимость судьи обязательна только для игры с судьёй. */
+export function manualRefereeFee(judge: boolean, value: unknown): number | null {
+  if (!judge) return null;
+  const raw = typeof value === 'string' || typeof value === 'number' ? String(value).trim() : '';
+  const fee = Number(raw.replace(',', '.'));
+  if (!/^\d+([.,]\d{1,2})?$/.test(raw) || fee <= 0 || fee > 9999999999.99) {
+    throw new Error('Укажи положительную сумму за судейство в рублях, максимум два знака после запятой');
+  }
+  return fee;
+}
+
+/** Сначала складываем оплату тренера и судьи за матч, затем делим и округляем один раз. */
 export function computeGameFee(
-  tariffs: Pick<Tariffs, 'coach_per_game' | 'referee_default'>,
-  flags: { coach_present: boolean; judge: boolean },
+  tariffs: Pick<Tariffs, 'coach_per_game'>,
+  flags: { coach_present: boolean; judge: boolean; referee_fee?: number | null },
   playedCount: number,
 ): number {
-  const total =
-    (flags.coach_present ? tariffs.coach_per_game : 0) + (flags.judge ? tariffs.referee_default : 0);
+  if (flags.judge && flags.referee_fee == null) {
+    throw new Error('Стоимость судейства не указана. Её можно задать при ручном добавлении игры');
+  }
+  const total = (flags.coach_present ? tariffs.coach_per_game : 0) +
+    (flags.judge ? Number(flags.referee_fee) : 0);
   return feePerPlayer(total, playedCount);
 }
 

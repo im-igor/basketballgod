@@ -12,7 +12,8 @@ export type TagInput = {
 export async function listTags(): Promise<Tag[]> {
   const { rows } = await query<Tag>(
     `select id, tag_key, tag_value, description, sort_order
-     from tags order by sort_order, tag_key, tag_value`,
+     from tags where upper(trim(tag_key)) <> 'REFEREE_PRICE'
+     order by sort_order, tag_key, tag_value`,
   );
   return rows;
 }

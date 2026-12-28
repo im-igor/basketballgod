@@ -34,7 +34,7 @@ export interface CalendarDifference {
 export function calendarFingerprint(events: CalendarEvent[]): string {
   const rows = snapshotEvents(events, {
     coach_per_session: 0, coach_per_game: 0, gym_paid_price: 0,
-    locker_rent_price: 0, referee_default: 0,
+    locker_rent_price: 0,
   }).events.map((e) => `${e.team}:${e.uid}:${e.start}:${e.paid_coach}:${e.paid_gym}`).sort();
   return createHash('sha256').update(rows.join('\n')).digest('hex');
 }
@@ -46,7 +46,7 @@ export function calendarDifference(
   const snapshot = publishedSnapshot(red, black);
   const active = snapshotEvents(current, {
     coach_per_session: 0, coach_per_game: 0, gym_paid_price: 0,
-    locker_rent_price: 0, referee_default: 0,
+    locker_rent_price: 0,
   }).events;
   const coachCount = (events: typeof active, team: Team) =>
     events.filter((e) => e.team === team && e.paid_coach).length;

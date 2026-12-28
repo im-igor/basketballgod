@@ -9,7 +9,7 @@ import {
   getGameById,
   updateGameFee,
 } from '../db/repos/games.repo.js';
-import { getByLogin } from '../db/repos/players.repo.js';
+import { listPlayers } from '../db/repos/players.repo.js';
 import {
   findScheduledGameForManualEntry,
   getScheduledGameByExternalId,
@@ -18,7 +18,7 @@ import {
 } from '../db/repos/scheduledGames.repo.js';
 import { getTariffs } from '../db/repos/tariffs.repo.js';
 import { computeGameFee } from '../domain/gamefee.js';
-import { normalizeLogin } from '../util/args.js';
+import { resolveManualPlayers } from '../domain/manualRoster.js';
 import type { GameParticipant, Player, Tariffs, Team } from '../db/types.js';
 
 /** Токены имени (без знаков), нижним регистром: «Александр Селедцов» → [александр, селедцов]. */
@@ -221,7 +221,7 @@ export async function registerValidatedGames(
 
 /**
  * Ручной ввод игры для товарищеских матчей и исключений.
- * Состав задаётся списком @login (кросс-командно, `getByLogin` без фильтра команды),
+ * Состав задаётся фамилиями и Telegram-логинами без фильтра команды,
  * взнос — из флагов тренер/судья. `team` — только метка (лига/фикстура), на учёт не влияет:
  * взнос каждому падает в бюджет его домашней команды.
  */
@@ -249,21 +249,11 @@ export async function registerManualGame(
   if (scheduled && (scheduled.team !== opts.team || (opts.date && opts.date !== scheduledDate))) {
     throw new Error('Команда или дата не совпадает с выбранной игрой расписания');
   }
-  if (new Set(opts.logins.map(normalizeLogin)).size !== opts.logins.length) throw new Error('Игрок указан несколько раз');
   if (scheduled?.coach_conflict && scheduled.coach_present === null) {
     throw new Error('У этой игры не решён конфликт тренера. Сначала выбери игру в разделе «Расписание».');
   }
   const coachPresent = scheduled?.coach_present ?? opts.coach;
-  const matched: Player[] = [];
-  const unmatched: string[] = [];
-  for (const raw of opts.logins) {
-    const login = normalizeLogin(raw);
-    const p = await getByLogin(login);
-    if (p) matched.push(p);
-    else unmatched.push(login);
-  }
-  if (unmatched.length) throw new Error(`Не найдены игроки: ${unmatched.join(', ')}. Игра не сохранена`);
-  if (matched.length === 0) return { matched: 0, unmatched, fee: 0 };
+  const matched = resolveManualPlayers(opts.logins, await listPlayers());
 
   const fee = computeGameFee(tariffs, { coach_present: coachPresent, judge: opts.judge }, matched.length);
   const participants: GameParticipant[] = matched.map((p) => ({
@@ -286,7 +276,7 @@ export async function registerManualGame(
         JSON.stringify(participants), coachPresent, opts.judge, month, year],
     );
   });
-  return { matched: matched.length, unmatched, fee };
+  return { matched: matched.length, unmatched: [], fee };
 }
 
 /**

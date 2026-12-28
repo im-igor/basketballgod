@@ -12,6 +12,8 @@ import { webhookCallback, type Bot } from 'grammy';
 import { env } from '../config/env.js';
 import { log } from '../util/logger.js';
 import { layout, esc, teamBadge, activeBadge, sortHeader, progressBar } from './views.js';
+import { manualPlayerField } from './manualPlayerField.js';
+import { MANUAL_PLAYER_TOKEN } from '../domain/manualRoster.js';
 import { registerExtraFeeRoutes } from './extraFees.js';
 import { registerBackupRoutes } from './backups.js';
 import { normalizeLogin, parseBudgetArgs } from '../util/args.js';
@@ -1684,7 +1686,7 @@ export async function buildServer(bot: Bot) {
 
     const budgetPeriod = { month: month === 12 ? 1 : month + 1, year: year + (month === 12 ? 1 : 0) };
     const viewFields = `<input type="hidden" name="view_month" value="${month}"><input type="hidden" name="view_year" value="${year}">`;
-    const [games, budgets] = await Promise.all([listGamesByPlayedMonth(month, year), listBudgets()]);
+    const [games, budgets, roster] = await Promise.all([listGamesByPlayedMonth(month, year), listBudgets(), listPlayers()]);
     const isPublished = (m: number | null, y: number | null) => budgets.some(b => b.month === m && b.year === y && b.message_id != null);
     const published = isPublished(budgetPeriod.month, budgetPeriod.year);
     const flagBtn = (g: (typeof games)[number], flag: 'coach' | 'judge') => {
@@ -1779,7 +1781,7 @@ export async function buildServer(bot: Bot) {
       listScheduledGamesInRange(team,statsPeriod.from,statsPeriod.to)))).flat();
     const addForm = `<div class="card"><h2>Добавить игру вручную</h2>
       <div class="muted" style="margin-bottom:8px">Ручной ввод для товарищеских игр и исключений.
-        Состав — список tg-логинов сыгравших (через пробел или запятую), кросс-командно; взнос падает каждому в бюджет его команды.</div>
+        В состав можно включить игроков из обеих команд.</div>
       <form method="post" action="/games/add" ${published ? 'onsubmit="return confirm(\'Сбор опубликован и останется неизменным. Добавить игру?\')"' : ''}>
         ${viewFields}<input type="hidden" name="month" value="${budgetPeriod.month}"><input type="hidden" name="year" value="${budgetPeriod.year}">
         <p class="muted">Взнос будет включён в бюджет ${esc(monthLabel(budgetPeriod.month,budgetPeriod.year))}. Для игры без протокола выбери её из расписания: связь сохранится при появлении статистики.</p>
@@ -1793,12 +1795,11 @@ export async function buildServer(bot: Bot) {
           <div><label>Соперник</label><input name="opponent" placeholder="например, Соколы"></div>
           <div style="flex:0"><label>Дата</label><input name="date" type="date"></div>
         </div>
-        <div style="margin-top:8px"><label>Сыгравшие (@login через пробел/запятую)</label>
-          <input name="logins" placeholder="@ivanov @petrov sidorov" required></div>
+        ${manualPlayerField(roster)}
         <div class="row" style="margin-top:8px;align-items:center">
           <label class="inline" style="display:flex;gap:6px;align-items:center"><input type="checkbox" name="coach" value="yes" checked style="width:auto"> тренер был</label>
           <label class="inline" style="display:flex;gap:6px;align-items:center"><input type="checkbox" name="judge" value="yes" style="width:auto"> был судья</label>
-          <div style="flex:0"><button>Добавить игру</button></div>
+          <div style="flex:0 0 auto"><button>Добавить игру</button></div>
         </div>
       </form></div>`;
 
@@ -1874,7 +1875,7 @@ export async function buildServer(bot: Bot) {
     const b = req.body as Record<string, string>;
     const teamRaw = b.team;
     const team = teamRaw === 'RED' || teamRaw === 'BLACK' || teamRaw === 'MIXED' ? teamRaw : 'BLACK';
-    const logins = (b.logins ?? '').split(/[\s,]+/).map((s) => s.trim()).filter(Boolean);
+    const logins = typeof b.logins === 'string' ? b.logins.match(MANUAL_PLAYER_TOKEN) ?? [] : [];
     if (logins.length === 0) return redirect(reply, '/games', 'Укажи хотя бы одного сыгравшего');
     const date = (b.date ?? '').trim() || null;
     const my = readPeriod(b) ?? (date
@@ -1892,12 +1893,7 @@ export async function buildServer(bot: Bot) {
       return redirect(reply, gamesBack(b, my), `Игра не добавлена: ${(err as Error).message}`);
     }
     await recalcMonthBudgets(my.month, my.year);
-    const note =
-      res.matched === 0
-        ? 'Игра не добавлена: ни один логин не найден в базе'
-        : `Игра добавлена: сыграло ${res.matched}, взнос ${res.fee}₽` +
-          (res.unmatched.length ? ` · не найдены: ${res.unmatched.join(', ')}` : '');
-    return redirect(reply, gamesBack(b, my), note);
+    return redirect(reply, gamesBack(b, my), `Игра добавлена: сыграло ${res.matched}, взнос ${res.fee}₽`);
   });
 
   app.post('/games/:id/flags', async (req, reply) => {

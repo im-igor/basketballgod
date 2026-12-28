@@ -98,7 +98,9 @@ test('Игры открываются из меню без периода, со�
     assert.equal(decemberForms.querySelector('form[action="/games/add"] input[name="year"]')!.getAttribute('value'),'2027');
 
     // Изменения записываются в месяц бюджета, возврат — в месяц проведения игры.
-    await db.exec("insert into players(name,tg_login,team,is_employee) values ('Игрок','@player','BLACK',true)");
+    await db.exec(`insert into players(name,tg_login,team,is_employee) values
+      ('Игрок','@player','BLACK',true), ('Семёнов Пётр','@petr','RED',true),
+      ('Иванов Никита','@nikita','RED',true), ('Иванов Максим','@max','BLACK',true)`);
     const post = (url: string, payload: Record<string,string>) => app!.inject({ method: 'POST', url, cookies, payload });
     const view = { view_month: '10', view_year: '2026' };
     const assertBack = (location: string) => {
@@ -106,9 +108,19 @@ test('Игры открываются из меню без периода, со�
       assert.equal(url.searchParams.get('month'), '10');
       assert.equal(url.searchParams.get('year'), '2026');
     };
-    const added = await post('/games/add', { ...view, month:'11',year:'2026',team:'BLACK',date:'2026-10-20',opponent:'Ручная игра',logins:'@player',coach:'yes' });
+    const game = { ...view, month:'11',year:'2026',team:'BLACK',date:'2026-10-20',opponent:'Ручная игра',coach:'yes' };
+    for (const logins of ['Семёнов, Иванов', 'Семёнов, @PETR', '@player, Неизвестный']) {
+      const failed = await post('/games/add', { ...game, logins });
+      assertBack(failed.headers.location!);
+      assert.match(new URL(failed.headers.location!, 'http://localhost').searchParams.get('msg')!, /Игра не добавлена/);
+    }
+    assert.equal((await db.query("select id from games where opponent='Ручная игра'")).rows.length, 0);
+    const added = await post('/games/add', { ...game, logins:'@player, семенов, MAX' });
     assertBack(added.headers.location!);
-    const manual = (await db.query<{id:number;month:number;year:number}>("select * from games where opponent='Ручная игра'")).rows[0]!;
+    const manual = (await db.query<{id:number;month:number;year:number;participants:{tg_login:string}[];fee_per_player:string}>(
+      "select * from games where opponent='Ручная игра'")).rows[0]!;
+    assert.deepEqual(manual.participants.map(p => p.tg_login), ['@player', '@petr', '@max']);
+    assert.equal(Number(manual.fee_per_player), 1667);
     assert.equal(manual.month, 11);
     assert.equal(manual.year, 2026);
     assert.match((await get('/games?month=10&year=2026')).body, /Ручная игра/);
